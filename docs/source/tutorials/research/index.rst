@@ -3,7 +3,9 @@ Research
 
 Exploratory studies built on ``coxmunk``, beyond the standard use cases:
 tilted reference planes, inhomogeneous sea states, the apparent size of the
-Sun, and other open questions.
+Sun, the glitter as a sensor of slicks, eddies and swell, a simulated
+Sentinel-2 image of swell in the glint, and other open
+questions.
 
 .. toctree::
    :maxdepth: 2
@@ -12,3 +14,5 @@ Sun, and other open questions.
    tilted_reference_plane
    kumatage_wind_gradient
    kumatage_sun_disk
+   glitter_roughness_waves
+   sentinel2_swell_glint
