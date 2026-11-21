@@ -160,6 +160,66 @@ Original isotropic statistics of [CoxMunk1954]_:
 The upwind and crosswind variances used by the shadowing correction are both
 set to :math:`\sigma^2/2`.
 
+The coefficients of :math:`\sigma^2 = s_0 + s_1 U` are set by ``sigma2_coef``
+(Cox-Munk by default).
+
+Heavy-tailed isotropic statistics (``cm_iso_t``, ``cm_iso_mix``)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Satellite glint far from the specular direction is often brighter than the
+Gaussian predicts at the measured wind. On Sentinel-2 L1C matchups at
+AERONET-OC platforms, the slope density inferred from the SWIR excess falls
+by a factor of about 12 between facet tilts of 15-20° and 27.5-30°, against
+about 4000 for the Gaussian at the platform wind [Harmel2026]_. Two isotropic
+distributions with heavier tails are available. With :math:`t = \tan\theta_n`
+and :math:`\sigma^2` of :eq:`pdf_iso`:
+
+* ``cm_iso_t``: 2-D Student t with :math:`\nu` degrees of freedom (``nu``)
+  and the same mean square slope as Cox-Munk:
+
+  .. math::
+     :label: pdf_t
+
+     P = \frac{1}{2\pi s^2}\left(1 + \frac{t^2}{\nu s^2}\right)^{-(\nu+2)/2},
+     \qquad s^2 = \sigma^2\,\frac{\nu - 2}{2\nu}
+
+  The tail decays as a power law, :math:`P \propto t^{-(\nu+2)}`.
+
+* ``cm_iso_mix``: the Cox-Munk Gaussian plus a fraction :math:`f` (``f_tail``)
+  of wide slopes of mean square slope :math:`\sigma_t^2` (``sigma2_tail``):
+
+  .. math::
+     :label: pdf_mix
+
+     P = \frac{1 - f}{\pi\sigma^2} e^{-t^2/\sigma^2}
+       + \frac{f}{\pi\sigma_t^2} e^{-t^2/\sigma_t^2}
+
+Both reduce to ``cm_iso`` for :math:`\nu \to \infty` and :math:`f = 0`. The
+shadowing uses the mean square slope of the distribution,
+:math:`(1 - f)\sigma^2 + f\sigma_t^2` for the mixture.
+
+.. list-table:: Parameters fitted on the Sentinel-2 matchups [Harmel2026]_
+   :header-rows: 1
+
+   * - Set
+     - ``stats``
+     - Parameters
+   * - Student t
+     - ``cm_iso_t``
+     - :math:`\nu = 7`
+   * - Mixture (default)
+     - ``cm_iso_mix``
+     - :math:`f = 0.05`, :math:`\sigma_t^2 = 0.12`
+   * - Mixture, retuned core
+     - ``cm_iso_mix``
+     - :math:`f = 0.10`, :math:`\sigma_t^2 = 0.08`,
+       ``sigma2_coef=(0.003, 0.0035)``
+
+The parameters were fitted with the wind measured on the platforms. The fixed
+tail fits better than a tail that scales with the wind, which points to
+roughness not represented by the local wind (swell, fetch, breaking, or the
+error of the wind itself). See :doc:`tutorials/research/heavy_tailed_slopes`.
+
 Anisotropic Gram-Charlier expansion (``cm_dir``, ``bh2006``)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
