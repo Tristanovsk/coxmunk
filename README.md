@@ -88,7 +88,7 @@ The installation provides the `coxmunk` command:
 
 ```
 $ coxmunk --version
-coxmunk 1.2.2
+coxmunk 1.3.0
 $ coxmunk
 Usage:
   coxmunk <sza> <wind_speed> [--stats <stats>] [--wind_azi <wind_azi>] [--shadow] [--slope] [--figname <figname>]
@@ -146,6 +146,12 @@ For the isotropic statistics (`cm_iso`), with the wind speed $U$ in m/s:
 \sigma^2 = 0.003 + 5.12\times10^{-3}\,U, \qquad
 P = \frac{1}{\pi\sigma^2} \exp\left(-\frac{\tan^2\theta_n}{\sigma^2}\right)
 ```
+
+Two heavy-tailed isotropic statistics, fitted on Sentinel-2 matchups at AERONET-OC platforms,
+keep the same mean square slope: `cm_iso_t`, a 2-D Student t with `nu` degrees of freedom
+(default 7), and `cm_iso_mix`, the Gaussian plus a fraction `f_tail` of wide slopes of mean
+square slope `sigma2_tail` (defaults 0.05 and 0.12). They give more glint far from the
+specular direction (see the Algorithms page of the documentation).
 
 For the anisotropic statistics (`cm_dir`, `bh2006`), the Gram-Charlier expansion is written
 with the convention of Munk (2009), with $\xi = z_{up}/\sigma_{up}$ and $\eta = z_{cr}/\sigma_{cr}$:
