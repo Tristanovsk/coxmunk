@@ -14,7 +14,8 @@
 - The `coxmunk` command accepts `--stats cm_iso_t` and `--stats cm_iso_mix`.
 - Research notebooks in the documentation: glitter models of roughness, slicks,
   eddies and swell; a simulated Sentinel-2 L1C image of swell in sun glint;
-  heavy-tailed slope statistics of the Sentinel-2 matchups.
+  heavy-tailed slope statistics of the Sentinel-2 matchups, checked against the
+  sunglint retrieved by GRSprocessor on 593 scenes at 7 AERONET-OC sites.
 - Tests of the heavy-tailed statistics (`tests/test_heavy_tail.py`).
 
 ### Unchanged
