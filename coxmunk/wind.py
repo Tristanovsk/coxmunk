@@ -87,7 +87,7 @@ def _as_geometries(geometries):
 
 
 def glint_whitecap(geometries, ws, wazi=0, stats='bh2006', shadow=True,
-                   T=1., td=1., foam_reflectance=0.13, m=1.334):
+                   T=1., td=1., foam_reflectance=0.13, m=1.334, **stats_kwargs):
     r'''
     Sunglint plus whitecap Stokes vector for a set of viewing geometries.
 
@@ -104,8 +104,9 @@ def glint_whitecap(geometries, ws, wazi=0, stats='bh2006', shadow=True,
         Wind speed (m/s).
     wazi : float, optional
         Wind azimuth (deg), see :meth:`coxmunk.coxmunk.sunglint.sunglint`.
-    stats : {'cm_iso', 'cm_dir', 'bh2006'}, optional
-        Wave slope statistics.
+    stats : str or object, optional
+        Wave slope statistics, as in :meth:`coxmunk.coxmunk.sunglint.sunglint` (including the
+        heavy-tailed ``'cm_iso_t'``, ``'cm_iso_mix'`` and the objects of :mod:`coxmunk.slopes`).
     shadow : bool, optional
         Apply the shadowing correction.
     T, td : float or array_like, optional
@@ -116,6 +117,9 @@ def glint_whitecap(geometries, ws, wazi=0, stats='bh2006', shadow=True,
         (default 0.13, typical of 865 nm).
     m : float, optional
         Refractive index of water.
+    **stats_kwargs
+        Parameters of the statistics passed to :meth:`coxmunk.coxmunk.sunglint.sunglint` (``nu``,
+        ``f_tail``, ``sigma2_tail``, ``sigma2_coef``, ``preset``).
 
     Returns
     -------
@@ -125,8 +129,8 @@ def glint_whitecap(geometries, ws, wazi=0, stats='bh2006', shadow=True,
     geometries = _as_geometries(geometries)
     # floor avoids null slope variances for some statistics at ws = 0
     ws = max(abs(ws), 1e-2)
-    Sg = np.array([sunglint(sza, vza, azi, m=m).sunglint(ws, wazi, stats=stats, shadow=shadow)[:3]
-                   for sza, vza, azi in geometries])
+    Sg = np.stack(sunglint(*geometries.T, m=m).sunglint(ws, wazi, stats=stats, shadow=shadow,
+                                                        **stats_kwargs)[:3], axis=-1)   # all geometries in one call
     ff = whitecap_coverage(ws)
     Swc = np.array([foam_reflectance, 0., 0.])
     T = np.reshape(T, (-1, 1)) if np.ndim(T) else T
@@ -182,7 +186,8 @@ def retrieve_wind_speed(observed, geometries, components=COMPONENTS, first_guess
         Upper limit (m/s) of the search for the uncertainty bounds.
     **kwargs
         Passed to :func:`glint_whitecap` (``wazi``, ``stats``, ``shadow``,
-        ``T``, ``td``, ``foam_reflectance``, ``m``).
+        ``T``, ``td``, ``foam_reflectance``, ``m``, and the parameters of the statistics such as
+        ``preset``).
 
     Returns
     -------
@@ -277,7 +282,7 @@ def glint_directions(geometries, ws, dws=1., noise=4e-4, **kwargs):
     mu_s = np.cos(np.radians(geometries[:, 0]))
     glint = np.zeros(len(geometries), dtype=bool)
     for u in (max(ws - dws, 1e-2), ws + dws):
-        I = np.array([sunglint(sza, vza, azi).sunglint(u, **kwargs)[0] for sza, vza, azi in geometries])
+        I = sunglint(*geometries.T).sunglint(u, **kwargs)[0]
         glint |= mu_s * I > noise
     return glint
 
