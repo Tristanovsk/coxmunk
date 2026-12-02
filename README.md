@@ -88,7 +88,7 @@ The installation provides the `coxmunk` command:
 
 ```
 $ coxmunk --version
-coxmunk 1.3.0
+coxmunk 1.3.1
 $ coxmunk
 Usage:
   coxmunk <sza> <wind_speed> [--stats <stats>] [--wind_azi <wind_azi>] [--shadow] [--slope] [--figname <figname>]

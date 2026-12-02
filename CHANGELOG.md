@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.3.1
+
+### Changed
+- `import coxmunk` no longer imports matplotlib, cmocean and docopt: `coxmunk.plot`
+  is loaded on first use. The computations (`sunglint`, the wind functions) only
+  need numpy and scipy.
+- New optional dependency group `plot` (`pip install "coxmunk[plot]"`). The plotting
+  libraries stay in the main dependencies in 1.3.x; from 1.4.0 the core will
+  depend on numpy and scipy only.
+
+### Removed
+- Scripts moved out of the package to `examples/`: `coxmunk/test.py` is now
+  `examples/sunglint_grid.py`, `coxmunk/cox_munk_validate.py` is now
+  `examples/validate_polar_plots.py`.
+- `coxmunk/cox_munk_sunglint.f90`, unused (still in the git history).
+
+### Added
+- Tests of the Fresnel matrix against the textbook reflectances, and of the
+  import without the plotting libraries (`tests/test_core.py`).
+
 ## 1.3.0
 
 ### Added
