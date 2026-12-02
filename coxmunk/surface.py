@@ -193,3 +193,37 @@ def jet_energy_profile(ys, U0, W, kp, theta_p, dtheta, direction=1, k=None, thet
         out.append((E * KK).sum())
     out = np.array(out)
     return out / out[0]
+
+
+# --------------------------------------------------------------------------------------------
+# glint of a surface tilted by resolved slopes, in geographic conventions
+# --------------------------------------------------------------------------------------------
+def glint_reflectance(sza, saa, vza, vaa, ws, wind_to, slope_east=0., slope_north=0., stats='bh2006', m=1.334,
+                      **kwargs):
+    r'''Glint reflectance of a sea surface tilted by resolved slopes, in the conventions of satellite
+    metadata: azimuths in degrees clockwise from North (``saa``, ``vaa``: toward the Sun and the
+    sensor; ``wind_to``: toward which the wind blows), slopes :math:`\partial\zeta/\partial E` and
+    :math:`\partial\zeta/\partial N`. Vectorized over all inputs.
+
+    The reference plane of the wind waves is tilted by the slopes (slope :math:`\arctan|\nabla\zeta|`,
+    normal leaning toward :math:`-\nabla\zeta`). The result is normalized by the irradiance on a
+    **horizontal** surface, :math:`\rho_g = \pi L_g / (E_s \cos\theta_s)`, i.e. the reflectance of
+    :class:`~coxmunk.coxmunk.sunglint` (relative to the tilted plane) times
+    :math:`\cos\theta_s'/\cos\theta_s`; it is 0 where the Sun or the sensor is below the plane.'''
+    d = np.radians
+    saa = np.asarray(saa, dtype=float)
+    cs, ss = np.cos(d(saa)), np.sin(d(saa))
+    zx, zy = slope_east * ss + slope_north * cs, slope_east * cs - slope_north * ss   # Sun frame of the package
+    g = sunglint(sza, vza, np.asarray(vaa) - saa, m=m,
+                 tilt=np.degrees(np.arctan(np.hypot(zx, zy))), tilt_azi=np.degrees(np.arctan2(-zy, -zx)))
+    I = g.sunglint(ws, np.asarray(wind_to) - saa, stats=stats, **kwargs)[0]
+    return I * g.mu0 / np.cos(d(sza))
+
+
+def glint_tilt_gradient(sza, saa, vza, vaa, ws, wind_to, h=1e-3, **kwargs):
+    r'''Gradient :math:`\mathbf{g} = \partial\ln\rho_g / \partial(\zeta_E, \zeta_N)` of
+    :func:`glint_reflectance` at zero slope (centred differences of step ``h``): the linear
+    transfer from the swell slopes to the glint modulation (Kudryavtsev et al., 2017a). Returns
+    ``(g_E, g_N)``.'''
+    f = lambda e, n: np.log(glint_reflectance(sza, saa, vza, vaa, ws, wind_to, e, n, **kwargs))  # noqa: E731
+    return np.array([f(h, 0) - f(-h, 0), f(0, h) - f(0, -h)]) / (2 * h)
