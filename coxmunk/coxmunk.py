@@ -61,27 +61,34 @@ import numpy as np
 from scipy import special
 
 
+def _where(cond, a, b):
+    """np.where, with a plain test for numbers (much faster for a single geometry)."""
+    if np.ndim(cond) == 0 and np.ndim(a) == 0 and np.ndim(b) == 0:
+        return a if cond else b
+    return np.where(cond, a, b)
+
+
 class sunglint:
     r'''
     Sunglint computation for a given Sun/sensor geometry.
 
     Parameters
     ----------
-    sza : float
+    sza : float or array_like
         Solar zenith angle :math:`\theta_s` (deg).
-    vza : float
+    vza : float or array_like
         Viewing zenith angle :math:`\theta_v` (deg).
-    azi : float
+    azi : float or array_like
         Relative azimuth :math:`\phi` (deg); 180° when Sun and sensor are in
         opposition, the Sun azimuth being 0 in the reference frame.
     m : float, optional
         Refractive index of water (default 1.334).
     tau_atm : float, optional
         Atmospheric optical thickness. Not used yet: transmittances are set to 1.
-    tilt : float, optional
+    tilt : float or array_like, optional
         Slope :math:`\beta` (deg) of the reference plane on which the wave
         facets are distributed (default 0: horizontal sea surface).
-    tilt_azi : float, optional
+    tilt_azi : float or array_like, optional
         Azimuth :math:`\phi_p` (deg) toward which the normal of the reference
         plane leans (the downslope direction), counted from the Sun azimuth with
         the same convention as ``azi`` (``tilt_azi=0``: plane facing the Sun).
@@ -102,6 +109,11 @@ class sunglint:
     irradiance on a horizontal surface. When the Sun or the sensor is below the
     tilted plane (``visible`` is False), the glint is zero.
 
+    The angles can be numpy arrays (with the tilt too): they broadcast together,
+    and so do the wind speed and direction given to :meth:`sunglint`, so that a
+    whole image is computed in one call. With numbers only, the outputs are
+    numbers.
+
     Examples
     --------
     >>> from coxmunk import sunglint
@@ -116,7 +128,16 @@ class sunglint:
         degrad = np.pi / 180.
         self.m = m
         self.tau_atm = tau_atm
+        if pol_ref not in ('global', 'local'):
+            raise ValueError(f"pol_ref must be 'global' or 'local', not {pol_ref!r}")
         self.pol_ref = pol_ref
+
+        # all the angles broadcast together (numbers stay numbers: faster for one geometry)
+        if all(np.ndim(a) == 0 for a in (sza, vza, azi, tilt, tilt_azi)):
+            sza, vza, azi, tilt, tilt_azi = (np.float64(a) for a in (sza, vza, azi, tilt, tilt_azi))
+        else:
+            sza, vza, azi, tilt, tilt_azi = np.broadcast_arrays(
+                *(np.asarray(a, dtype=float) for a in (sza, vza, azi, tilt, tilt_azi)))
 
         # geometry given in the horizontal (global) frame
         self.sza_h = sza * degrad
@@ -134,7 +155,26 @@ class sunglint:
         self.vza = vza_l
         self.azi = azi_l
         # Sun and sensor must both be above the reference plane
-        self.visible = (sza_l < np.pi / 2) and (vza_l < np.pi / 2)
+        self.visible = (np.asarray(sza_l) < np.pi / 2) & (np.asarray(vza_l) < np.pi / 2)
+        if self.visible.ndim == 0:
+            self.visible = bool(self.visible)
+
+    @staticmethod
+    def _to_plane(x, y, z, tilt, tilt_azi):
+        '''Coordinates in the frame of the tilted plane, :math:`\\mathbf{M}^T (x, y, z)` (see
+        :meth:`local_geometry`), vectorized: R_z(phi_p) R_y(-beta) R_z(-phi_p).'''
+        cp, sp, cb, sb = np.cos(tilt_azi), np.sin(tilt_azi), np.cos(tilt), np.sin(tilt)
+        x1, y1 = cp * x + sp * y, -sp * x + cp * y
+        x2, z2 = cb * x1 - sb * z, sb * x1 + cb * z
+        return cp * x2 - sp * y1, sp * x2 + cp * y1, z2
+
+    def _local_wind_azimuth(self, wazi):
+        '''Azimuth (rad) of a horizontal wind direction `wazi` (rad, from the Sun azimuth) once projected
+        in the tilted plane, counted from the local Sun azimuth.'''
+        wx, wy, wz = self._to_plane(np.cos(wazi), np.sin(wazi), 0. * wazi, self.tilt, self.tilt_azi)
+        sx, sy, _ = self._to_plane(np.sin(self.sza_h), 0. * self.sza_h, np.cos(self.sza_h),
+                                   self.tilt, self.tilt_azi)
+        return _where(self.tilt == 0, wazi, np.arctan2(wy, wx) - np.arctan2(sy, sx))
 
     @staticmethod
     def local_geometry(sza, vza, azi, tilt, tilt_azi):
@@ -187,21 +227,19 @@ class sunglint:
         tuple
             ``(sza', vza', azi', psi)`` in rad; ``azi'`` is in :math:`[0, 2\pi)`.
         '''
-        if tilt == 0:
-            return sza, vza, azi, 0.
+        if np.ndim(tilt) == 0 and tilt == 0:  # horizontal plane: nothing to do
+            shape = np.broadcast_shapes(np.shape(sza), np.shape(vza), np.shape(azi), np.shape(tilt_azi))
+            if shape == ():
+                return sza, vza, azi, 0.
+            return tuple(np.broadcast_to(np.asarray(a, dtype=float), shape) for a in (sza, vza, azi)) + (
+                np.zeros(shape),)
+        sza, vza, azi, tilt, tilt_azi = np.broadcast_arrays(
+            *(np.asarray(a, dtype=float) for a in (sza, vza, azi, tilt, tilt_azi)))
+        flat = tilt == 0
 
-        s = np.array([np.sin(sza), 0., np.cos(sza)])
-        v = np.array([np.sin(vza) * np.cos(azi), np.sin(vza) * np.sin(azi), np.cos(vza)])
-
-        def rot_z(a):
-            return np.array([[np.cos(a), -np.sin(a), 0.], [np.sin(a), np.cos(a), 0.], [0., 0., 1.]])
-
-        rot_y = np.array([[np.cos(tilt), 0., np.sin(tilt)], [0., 1., 0.], [-np.sin(tilt), 0., np.cos(tilt)]])
-        M = rot_z(tilt_azi) @ rot_y @ rot_z(-tilt_azi)
-        normal = M[:, 2]
-
-        s_l = M.T @ s
-        v_l = M.T @ v
+        v = np.stack([np.sin(vza) * np.cos(azi), np.sin(vza) * np.sin(azi), np.cos(vza)])
+        s_l = sunglint._to_plane(np.sin(sza), 0. * sza, np.cos(sza), tilt, tilt_azi)
+        v_l = sunglint._to_plane(*v, tilt, tilt_azi)
         # arctan2 rather than arccos: accurate near the zenith of the plane
         sza_l = np.arctan2(np.hypot(s_l[0], s_l[1]), s_l[2])
         vza_l = np.arctan2(np.hypot(v_l[0], v_l[1]), v_l[2])
@@ -209,22 +247,25 @@ class sunglint:
 
         # rotation between the local and horizontal meridian planes of the viewing direction,
         # the plane to which the Stokes vector of sunglint() is referenced
+        normal = np.stack([np.sin(tilt) * np.cos(tilt_azi), np.sin(tilt) * np.sin(tilt_azi), np.cos(tilt)])
+        zenith = np.stack([0. * sza, 0. * sza, 1. + 0. * sza])
+
         def meridian(z):
-            t = z - np.dot(z, v) * v
-            norm = np.linalg.norm(t)
-            return t / norm if norm > 1e-12 else None
+            t = z - (z * v).sum(0) * v
+            norm = np.sqrt((t * t).sum(0))
+            return t / np.where(norm > 1e-12, norm, 1.), norm > 1e-12
 
-        t_h = meridian(np.array([0., 0., 1.]))
-        t_l = meridian(normal)
-        if t_h is None or t_l is None:
-            psi = 0.
-        else:
-            psi = np.arctan2(np.dot(np.cross(t_l, t_h), -v), np.dot(t_l, t_h))
+        t_h, ok_h = meridian(zenith)
+        t_l, ok_l = meridian(normal)
+        psi = np.arctan2((np.cross(t_l, t_h, axis=0) * -v).sum(0), (t_l * t_h).sum(0))
+        psi = np.where(ok_h & ok_l, psi, 0.)
 
-        return sza_l, vza_l, azi_l, psi
+        # a horizontal plane keeps the input angles unchanged
+        return (np.where(flat, sza, sza_l)[()], np.where(flat, vza, vza_l)[()],
+                np.where(flat, azi, azi_l)[()], np.where(flat, 0., psi)[()])
 
     def sunglint(self, ws, wazi=0, stats='cm_dir', shadow=True, slope=False, nu=7., f_tail=0.05,
-                 sigma2_tail=0.12, sigma2_coef=(3e-3, 512e-5)):
+                 sigma2_tail=0.12, sigma2_coef=(3e-3, 512e-5), wind_ref='local'):
         r'''
         Compute the Stokes vector of the sunglint for a given wind.
 
@@ -384,13 +425,12 @@ class sunglint:
 
         Parameters
         ----------
-        ws : float
+        ws : float or array_like
             Wind speed :math:`U` (m/s).
-        wazi : float, optional
+        wazi : float or array_like, optional
             Downwind direction :math:`\phi_w` (deg) counted counterclockwise from
             the Sun direction (e.g., ``wazi=0`` means the wind blows toward the Sun).
-            For a tilted plane, it is counted in the plane from the local Sun
-            azimuth (see :meth:`local_geometry`).
+            For a tilted plane, see ``wind_ref``.
         stats : {'cm_iso', 'cm_dir', 'bh2006', 'cm_iso_t', 'cm_iso_mix'}, optional
             Wave slope statistics:
 
@@ -421,6 +461,18 @@ class sunglint:
             the Sentinel-2 matchups of [Harmel2026]_ with the wind of the
             platform.
 
+        wind_ref : {'local', 'global'}, optional
+            Frame of ``wazi`` for a tilted plane. ``'local'`` (default): ``wazi``
+            is counted in the plane from the local Sun azimuth (see
+            :meth:`local_geometry`). ``'global'``: ``wazi`` is the horizontal wind
+            direction, counted from the Sun azimuth; it is projected into the plane
+            and counted from the local Sun azimuth there. Both are the same for a
+            horizontal surface.
+
+        All the arguments that are numbers (``ws``, ``wazi`` and the angles given
+        to the class) can be arrays: they broadcast together, and each output is
+        then an array of the broadcast shape.
+
         Returns
         -------
         list
@@ -432,105 +484,84 @@ class sunglint:
               the first column of the rotated Fresnel matrix, the slope
               probability density, the facet tilt cosine and the shadowing factor.
         '''
-        if not self.visible:
-            # Sun or sensor below the reference plane: no glint
-            if slope == "check":
-                return [np.nan] * 7
-            elif slope:
-                return [np.nan] * 4
-            return [0., 0., 0., 0.]
+        if stats not in ('cm_iso', 'cm_iso_t', 'cm_iso_mix', 'cm_dir', 'bh2006'):
+            raise ValueError(f'unknown slope statistics {stats!r}')
+        if wind_ref not in ('local', 'global'):
+            raise ValueError(f"wind_ref must be 'local' or 'global', not {wind_ref!r}")
+
+        ws = np.asarray(ws, dtype=float)
+        wazi = np.asarray(wazi, dtype=float) * np.pi / 180.
+        if wind_ref == 'global':
+            wazi = self._local_wind_azimuth(wazi)
 
         sza = self.sza
         vza = self.vza
         azi = self.azi
-        wazi = (wazi) * np.pi / 180.
+        visible = self.visible
+        scalar = np.ndim(sza) == 0 and ws.ndim == 0 and np.ndim(wazi) == 0
 
-        muv = np.cos(vza)
-        sinv = np.sin(vza)
-        mu0 = self.mu0
-        sin0 = self.sin0
-        muazi = np.cos(azi)
-        sinazi = np.sin(azi)
-        scat = self.scat_angle()
-        omega = (np.pi - scat) / 2  # for x in self.scat_angle()]
-        thetaN = np.arccos(np.clip((mu0 + muv) / (2. * np.cos(omega)), -1, 1))
+        with np.errstate(all='ignore'):  # NaN/inf in the hidden geometries are masked below
+            muv = np.cos(vza)
+            sinv = np.sin(vza)
+            mu0 = self.mu0
+            sin0 = self.sin0
+            muazi = np.cos(azi)
+            sinazi = np.sin(azi)
+            scat = self.scat_angle()
+            omega = (np.pi - scat) / 2
+            thetaN = np.arccos(np.clip((mu0 + muv) / (2. * np.cos(omega)), -1, 1))
 
-        Rf = self.fresnel(omega)
+            rl, rr = self._fresnel_amplitudes(omega)
+            R11 = 0.5 * (rl ** 2 + rr ** 2)
+            R21 = 0.5 * (rl ** 2 - rr ** 2)
 
-        if stats in ('cm_iso', 'cm_iso_t', 'cm_iso_mix'):  # isotropic statistics
-            sigma2 = sigma2_coef[0] + sigma2_coef[1] * ws
-            # mean square slope of the distribution, for the shadowing
-            sigma2_sh = (1 - f_tail) * sigma2 + f_tail * sigma2_tail if stats == 'cm_iso_mix' else sigma2
-            s_cr2 = sigma2_sh / 2
-            s_up2 = sigma2_sh / 2
-        elif stats == 'cm_dir':  # historical values from directional COX MUNK
-            s_cr2 = 0.003 + 1.92e-3 * ws
-            s_up2 = 3.16e-3 * ws
-            s_cr = np.sqrt(s_cr2)
-            s_up = np.sqrt(s_up2)
-            c21 = 0.01 - 8.6e-3 * ws
-            c03 = 0.04 - 33.e-3 * ws
-            c40 = 0.40
-            c22 = 0.12
-            c04 = 0.23
-        elif stats == 'bh2006':  # from Breon Henriot 2006 JGR
-            s_cr2 = 3e-3 + 1.85e-3 * ws
-            s_up2 = 1e-3 + 3.16e-3 * ws
-            s_cr = np.sqrt(s_cr2)
-            s_up = np.sqrt(s_up2)
-            c21 = -9e-4 * ws ** 2
-            c03 = -0.45 / (1 + np.exp(7. - ws))
-            c40 = 0.30
-            c22 = 0.12
-            c04 = 0.4
+            if stats in ('cm_iso', 'cm_iso_t', 'cm_iso_mix'):  # isotropic statistics
+                sigma2 = sigma2_coef[0] + sigma2_coef[1] * ws
+                # mean square slope of the distribution, for the shadowing
+                sigma2_sh = (1 - f_tail) * sigma2 + f_tail * sigma2_tail if stats == 'cm_iso_mix' else sigma2
+                s_cr2 = sigma2_sh / 2
+                s_up2 = sigma2_sh / 2
+            elif stats == 'cm_dir':  # historical values from directional COX MUNK
+                s_cr2 = 0.003 + 1.92e-3 * ws
+                s_up2 = 3.16e-3 * ws
+                c21 = 0.01 - 8.6e-3 * ws
+                c03 = 0.04 - 33.e-3 * ws
+                c40, c22, c04 = 0.40, 0.12, 0.23
+            else:  # 'bh2006', from Breon Henriot 2006 JGR
+                s_cr2 = 3e-3 + 1.85e-3 * ws
+                s_up2 = 1e-3 + 3.16e-3 * ws
+                c21 = -9e-4 * ws ** 2
+                c03 = -0.45 / (1 + np.exp(7. - ws))
+                c40, c22, c04 = 0.30, 0.12, 0.4
 
-        zx = -1 * (sinv * muazi + sin0) / (mu0 + muv)
-        zy = -1 * (sinv * sinazi) / (mu0 + muv)
+            zx = -1 * (sinv * muazi + sin0) / (mu0 + muv)
+            zy = -1 * (sinv * sinazi) / (mu0 + muv)
 
-        if stats == 'cm_iso':
-            #TODO check consitency between sigma2 and formulation
-            #Pdist_ = 1. / (np.pi *2.* sigma2) * np.exp(-1./2 * np.tan(thetaN) ** 2 / sigma2)
-            Pdist_ = 1. / (np.pi * sigma2) * np.exp(- np.tan(thetaN) ** 2 / sigma2)
-
-            z_up,z_cr=zx,zy
-        elif stats == 'cm_iso_t':
-            # 2-D Student t, scale s2 per axis, variance s2 nu / (nu - 2) = sigma2 / 2 per axis
-            s2 = sigma2 * (nu - 2) / (2 * nu)
-            Pdist_ = 1. / (2 * np.pi * s2) * (1 + np.tan(thetaN) ** 2 / (nu * s2)) ** (-(nu + 2) / 2)
-            z_up, z_cr = zx, zy
-        elif stats == 'cm_iso_mix':
-            # Gaussian core plus a fraction f_tail of wide slopes (steep facets)
-            t2 = np.tan(thetaN) ** 2
-            Pdist_ = ((1 - f_tail) / (np.pi * sigma2) * np.exp(-t2 / sigma2) +
-                      f_tail / (np.pi * sigma2_tail) * np.exp(-t2 / sigma2_tail))
-            z_up, z_cr = zx, zy
-        else:
-            sigma2 = s_cr2 + s_up2
-
-            # TODO check why it is clockwise rotation
-            z_up = np.cos(wazi) * zx + np.sin(wazi) * zy
-            z_cr = -np.sin(wazi) * zx + np.cos(wazi) * zy
-
-            if False:
-                # convention from Cox & Munk, 1956, and Breon & Henriot, 2006
-                eta = z_up / s_up
-                xi = z_cr / s_cr
-
-                Pdist_ = np.exp(-5e-1 * (xi ** 2 + eta ** 2)) / (2. * np.pi * s_cr * s_up) * \
-                         (1. -
-                          c21 * (xi ** 2 - 1.) * eta / 2. -
-                          c03 * (eta ** 3 - 3. * eta) / 6. +
-                          c40 * (xi ** 4 - 6. * eta ** 2 + 3.) / 24. +
-                          c04 * (eta ** 4 - 6. * eta ** 2 + 3.) / 24. +
-                          c22 * (xi ** 2 - 1.) * (eta ** 2 - 1.) / 4.)
-
+            if stats == 'cm_iso':
+                Pdist_ = 1. / (np.pi * sigma2) * np.exp(- np.tan(thetaN) ** 2 / sigma2)
+                z_up, z_cr = zx, zy
+            elif stats == 'cm_iso_t':
+                # 2-D Student t, scale s2 per axis, variance s2 nu / (nu - 2) = sigma2 / 2 per axis
+                s2 = sigma2 * (nu - 2) / (2 * nu)
+                Pdist_ = 1. / (2 * np.pi * s2) * (1 + np.tan(thetaN) ** 2 / (nu * s2)) ** (-(nu + 2) / 2)
+                z_up, z_cr = zx, zy
+            elif stats == 'cm_iso_mix':
+                # Gaussian core plus a fraction f_tail of wide slopes (steep facets)
+                t2 = np.tan(thetaN) ** 2
+                Pdist_ = ((1 - f_tail) / (np.pi * sigma2) * np.exp(-t2 / sigma2) +
+                          f_tail / (np.pi * sigma2_tail) * np.exp(-t2 / sigma2_tail))
+                z_up, z_cr = zx, zy
             else:
-                # convention from Munk 2009
+                # rotation of the slopes into the wind frame (upwind, crosswind)
+                z_up = np.cos(wazi) * zx + np.sin(wazi) * zy
+                z_cr = -np.sin(wazi) * zx + np.cos(wazi) * zy
+                # Gram-Charlier expansion, convention of Munk (2009)
+                s_cr, s_up = np.sqrt(s_cr2), np.sqrt(s_up2)
                 eta = z_cr / s_cr
                 xi = z_up / s_up
                 c12 = -c21
                 c30 = -c03
-                Pdist_ = np.exp(-(xi ** 2 + eta ** 2) / 2) / (2. * np.pi* s_cr * s_up) * \
+                Pdist_ = np.exp(-(xi ** 2 + eta ** 2) / 2) / (2. * np.pi * s_cr * s_up) * \
                          (1. +
                           c12 * xi * (1 - eta ** 2) / 2 -
                           c30 * xi * (3 - xi ** 2) / 6. +
@@ -538,89 +569,60 @@ class sunglint:
                           c22 * (1 - xi ** 2) * (1 - eta ** 2) / 4. +
                           c04 * (3 - 6. * eta ** 2 + eta ** 4) / 24.)
 
-        # ---------------------------------------------------------------------*
-        #                    Rotation in the reference plane
-        # ---------------------------------------------------------------------*
-        if sinv != 0 and sin0 != 0 and scat != 0:
-            L1 = np.zeros((4, 4))
-            L2 = np.zeros((4, 4))
-            L1[0, 0] = 1.
-            L1[3, 3] = 1.
-            L2[0, 0] = 1.
-            L2[3, 3] = 1.
+            # ---------------------------------------------------------------------*
+            #                    Rotation in the reference plane
+            # ---------------------------------------------------------------------*
+            # For an unpolarized Sun only the first column of L2 Rf L1 is needed; L1 (incident
+            # side) leaves it unchanged, L2 rotates it by 2 (pi - sigma2), sigma2 being the angle
+            # at the viewing direction between the meridian and the scattering planes.
+            rotate = (sinv != 0) & (sin0 != 0) & (scat != 0)
+            cos_sigma2 = np.clip((mu0 + muv * np.cos(scat)) / (sinv * np.sin(scat)), -1, 1)
+            sigma2_v = np.arccos(cos_sigma2)
+            sigma2_v = _where(np.sin(azi) > 0, -sigma2_v, sigma2_v)
+            R21_rot = np.cos(2 * (np.pi - sigma2_v)) * R21
+            R31_rot = -np.sin(2. * (np.pi - sigma2_v)) * R21
+            R21, R31 = _where(rotate, R21_rot, R21), _where(rotate, R31_rot, 0. * R21)
+            R41 = 0. * R11
 
-            # sigma1: angle at the Sun direction (incident Stokes vector),
-            # sigma2: angle at the viewing direction (reflected Stokes vector)
-            cos_sigma1 = (-muv - mu0 * np.cos(scat)) / (sin0 * np.sin(scat))
-            cos_sigma2 = (mu0 + muv * np.cos(scat)) / (sinv * np.sin(scat))
+            if shadow:
+                # azimuths of the Sun (0) and viewing (azi) directions relative to the upwind axis,
+                # consistent with the rotation used for z_up and z_cr
+                Ls = self.Lambda(s_up2, s_cr2, np.cos(wazi) ** 2, sza)
+                Lr = self.Lambda(s_up2, s_cr2, np.cos(azi - wazi) ** 2, vza)
+                SH = _where(vza != 0, 1 / (1 + Ls + Lr), 1.)
+            else:
+                SH = 1.
 
-            # debug epsilon error in calcumation
-            if cos_sigma1 > 1:
-                cos_sigma1 = 1
-            elif cos_sigma1 < -1:
-                cos_sigma1 = -1
-            if cos_sigma2 > 1:
-                cos_sigma2 = 1
-            elif cos_sigma2 < -1:
-                cos_sigma2 = -1
+            # ---------------------------------------------------------------------*
+            #        Sun glint Stokes component (in reflectance unit) at TOA
+            # ---------------------------------------------------------------------*
+            Pdist = SH * (np.pi * Pdist_) / (4. * mu0 * muv * np.cos(thetaN) ** 4)
 
-            sigma1 = np.arccos(cos_sigma1)
-            sigma2 = np.arccos(cos_sigma2)
+            Td = 1.
+            Tu = 1.
+            Pdist = Td * Tu * Pdist
+            Iglint = R11 * Pdist
+            Qglint = R21 * Pdist
+            Uglint = R31 * Pdist
+            Vglint = R41 * Pdist
 
-            if (np.sin(azi) > 0):
-                sigma2 = -1 * sigma2
-                sigma1 = -1 * sigma1
-
-            L1[1, 1] = np.cos(-2 * sigma1)
-            L1[2, 2] = L1[1, 1]
-            L2[1, 1] = np.cos(2 * (np.pi - sigma2))
-            L2[2, 2] = L2[1, 1]
-
-            L1[1, 2] = np.sin(-2 * sigma1)
-            L1[2, 1] = -1. * L1[1, 2]
-            L2[1, 2] = np.sin(2. * (np.pi - sigma2))
-            L2[2, 1] = -1. * L2[1, 2]
-
-            Rf = np.matmul(Rf, L1)
-            Rf = np.matmul(L2, Rf)
-
-        if shadow and vza != 0:
-            # azimuths of the Sun (0) and viewing (azi) directions relative to the upwind axis,
-            # consistent with the rotation used for z_up and z_cr
-            Ls = self.Lambda(s_up2, s_cr2, np.cos(wazi) ** 2, sza)
-            Lr = self.Lambda(s_up2, s_cr2, np.cos(azi - wazi) ** 2, vza)
-            SH = 1 / (1 + Ls + Lr)
-        else:
-            SH = 1.
-
-        # ---------------------------------------------------------------------*
-        #        Sun glint Stokes component (in reflectance unit) at TOA
-        # ---------------------------------------------------------------------*
-
-        Pdist = SH * (np.pi * Pdist_) / (4. * mu0 * muv * np.cos(thetaN) ** 4)
-
-        Td = 1.
-        Tu = 1.
-        Pdist = Td * Tu * Pdist
-        Iglint = Rf[0, 0] * Pdist
-        Qglint = Rf[1, 0] * Pdist
-        Uglint = Rf[2, 0] * Pdist
-        Vglint = Rf[3, 0] * Pdist
-
-        if self.pol_ref == 'global' and self.psi != 0:
-            # Stokes vector from the local to the horizontal meridian plane
-            c2, s2 = np.cos(2 * self.psi), np.sin(2 * self.psi)
-            Qglint, Uglint = c2 * Qglint + s2 * Uglint, -s2 * Qglint + c2 * Uglint
-        # if Iglint < 0:
-        #    print(vza*180/np.pi,azi*180/np.pi,Pdist_, np.exp(-5e-1 * (xi ** 2 + eta ** 2)) / (2. * np.pi * s_cr * s_up))
-
+            if self.pol_ref == 'global':
+                # Stokes vector from the local to the horizontal meridian plane
+                psi = self.psi
+                c2, s2 = np.cos(2 * psi), np.sin(2 * psi)
+                Q_g, U_g = c2 * Qglint + s2 * Uglint, -s2 * Qglint + c2 * Uglint
+                Qglint, Uglint = _where(psi != 0, Q_g, Qglint), _where(psi != 0, U_g, Uglint)
 
         if slope == "check":
-            return [Rf[0, 0],Rf[1, 0],Rf[2, 0],Rf[3, 0], Pdist_,np.cos(thetaN),SH]
+            out, hidden = [R11, R21, R31, R41, Pdist_, np.cos(thetaN), SH], np.nan
         elif slope:
-            return [z_up, z_cr, Rf[0, 0],Pdist_]
+            out, hidden = [z_up, z_cr, R11, Pdist_], np.nan
         else:
-            return [Iglint, Qglint, Uglint,Vglint]  # ,Rf
+            out, hidden = [Iglint, Qglint, Uglint, Vglint], 0.
+        if scalar:
+            return [np.float64(x) if visible else hidden for x in out]
+        shape = np.broadcast_shapes(*(np.shape(x) for x in out + [visible]))
+        return [np.where(visible, np.broadcast_to(x, shape), hidden) for x in out]
 
     def atmo_trans(self, tau, sza, Iglint):
         r'''
@@ -652,6 +654,14 @@ class sunglint:
         # Tup = np.exp(-1 * (self.tau_atm) / np.cos(self.vza))
 
         return Iglint * Td
+
+    def _fresnel_amplitudes(self, angle):
+        '''Amplitude reflection coefficients (r_l, r_r) of :meth:`fresnel`, vectorized.'''
+        m = self.m
+        racine = np.sqrt(m ** 2 - (np.sin(angle)) ** 2)
+        rl = (racine - m ** 2 * np.cos(angle)) / (racine + m ** 2 * np.cos(angle))
+        rr = (np.cos(angle) - racine) / (np.cos(angle) + racine)
+        return rl, rr
 
     def fresnel(self, angle):
         r'''
@@ -690,16 +700,13 @@ class sunglint:
         Returns
         -------
         numpy.ndarray
-            4x4 Fresnel reflection matrix :math:`\mathbf{R}_F`.
+            4x4 Fresnel reflection matrix :math:`\mathbf{R}_F`, of shape
+            ``(4, 4) + numpy.shape(angle)`` for an array of angles.
         '''
-        m = self.m
+        rl, rr = self._fresnel_amplitudes(angle)
 
-        racine = np.sqrt(m ** 2 - (np.sin(angle)) ** 2)
-        rl = (racine - m ** 2 * np.cos(angle)) / (racine + m ** 2 * np.cos(angle))
-        rr = (np.cos(angle) - racine) / (np.cos(angle) + racine)
-
-        #  Rf_pol = reflexion matrix for illumination from above
-        Rf_pol = np.zeros((4, 4))
+        #  Rf_pol = reflexion matrix for illumination from above, shape (4, 4) + shape of angle
+        Rf_pol = np.zeros((4, 4) + np.shape(rl))
         Rf_pol[0, 0] = rl ** 2 + rr ** 2
         Rf_pol[1, 1] = Rf_pol[0, 0]
         Rf_pol[0, 1] = rl ** 2 - rr ** 2
@@ -800,9 +807,9 @@ class sunglint:
         float
             :math:`\Lambda(\theta)`
         '''
-        # no shadowing at nadir/zenith (nu -> infinity, Lambda -> 0)
-        if np.tan(theta) == 0:
-            return 0.
         piroot = np.sqrt(np.pi)
-        nu = self.nu(sigx2, sigy2, cosphi2, theta)
-        return (np.exp(-nu ** 2) - nu * piroot * special.erfc(nu)) / (2 * nu * piroot)
+        with np.errstate(divide='ignore', invalid='ignore'):
+            nu = self.nu(sigx2, sigy2, cosphi2, theta)
+            L = (np.exp(-nu ** 2) - nu * piroot * special.erfc(nu)) / (2 * nu * piroot)
+        # no shadowing at nadir/zenith (nu -> infinity, Lambda -> 0)
+        return _where(np.tan(theta) == 0, 0., L)

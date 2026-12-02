@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.4.0
+
+### Added
+- `sunglint` is vectorized: the angles (`sza`, `vza`, `azi`), the tilt of the reference
+  plane (`tilt`, `tilt_azi`), the wind speed `ws` and direction `wazi` can all be numpy
+  arrays that broadcast together, and the outputs are then arrays. A 1000 x 1000 image
+  takes about 1-2 s in one call, instead of 2-8 min with one call per pixel. With
+  numbers only, the outputs are numbers, as before.
+- `wind_ref='global'` in `sunglint.sunglint`: for a tilted plane, `wazi` is the horizontal
+  wind direction, projected into the plane by the package. The default, `'local'`,
+  keeps the previous meaning (`wazi` counted in the plane).
+- Unknown `stats`, `wind_ref` or `pol_ref` raise a `ValueError`.
+- Regression test against the outputs of the scalar implementation of 1.3.1
+  (`tests/data/reference_1.3.1.npz`: 29 statistics and wind cases x 252 geometries x
+  3 tilts, with and without shadowing): equal to round-off (below 1e-12 of the glint).
+
+### Changed
+- The package depends on numpy and scipy only. The plots (`coxmunk.plot`) and the
+  `coxmunk` command need `pip install "coxmunk[plot]"`; pandas, xarray and netCDF4 are no
+  longer installed.
+- `fresnel` and `Lambda` accept arrays; `fresnel` returns an array of shape
+  `(4, 4) + numpy.shape(angle)`.
+- A single call with numbers takes about 1.5 times longer than in 1.3 (about 0.2 ms
+  without tilt): for many geometries, pass arrays instead of looping.
+- Research notebooks: the Sentinel-2 swell notebook and the tilted-plane notebook call
+  the package on arrays instead of their own copies of the equations.
+
 ## 1.3.1
 
 ### Changed

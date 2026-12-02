@@ -23,17 +23,10 @@ classifiers = [
 dependencies = [
     "numpy",
     "scipy",
-    "pandas",
-    "xarray",
-    "netCDF4",
-    "matplotlib",
-    "cmocean",
-    "docopt",
 ]
 
 [project.optional-dependencies]
-# Plotting (coxmunk.plot and the coxmunk command). Still in the main dependencies in 1.3.x;
-# from 1.4.0 the core will only need numpy and scipy.
+# Plotting: coxmunk.plot and the coxmunk command
 plot = ["matplotlib", "cmocean", "docopt"]
 
 [project.urls]
@@ -43,7 +36,7 @@ Repository = "https://github.com/Tristanovsk/coxmunk"
 Issues = "https://github.com/Tristanovsk/coxmunk/issues"
 
 [project.scripts]
-coxmunk = "coxmunk.visu:main"
+coxmunk = "coxmunk:_cli"
 
 [tool.setuptools]
 packages = ["coxmunk"]

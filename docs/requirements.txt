@@ -1,4 +1,7 @@
 # Doc
+# notebooks (matplotlib, cmocean: coxmunk[plot], installed by .readthedocs.yaml)
+pandas
+xarray
 ipython
 ipykernel
 sphinx
