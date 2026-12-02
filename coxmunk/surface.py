@@ -227,3 +227,36 @@ def glint_tilt_gradient(sza, saa, vza, vaa, ws, wind_to, h=1e-3, **kwargs):
     ``(g_E, g_N)``.'''
     f = lambda e, n: np.log(glint_reflectance(sza, saa, vza, vaa, ws, wind_to, e, n, **kwargs))  # noqa: E731
     return np.array([f(h, 0) - f(-h, 0), f(0, h) - f(0, -h)]) / (2 * h)
+
+
+def glint_slope_shift(sza, vza, azi, tilt, tilt_azi, ws, wazi=0., stats='bh2006', local_cosines=True, m=1.334):
+    r'''Small-tilt approximation of the glint over a tilted reference plane: the slopes of the reflecting
+    facet, computed in the horizontal frame, are shifted by the slope of the plane,
+    :math:`z \to z + \tan\beta\,(\cos\phi_p, \sin\phi_p)`, as in two-scale models. Angles in degrees,
+    conventions of :class:`~coxmunk.coxmunk.sunglint`; Gram-Charlier ``stats``; no shadowing.
+
+    Returns the glint normalized by the irradiance on a horizontal surface; with ``local_cosines``, the
+    viewing and facet cosines are taken relative to the plane (variant 4b of the *tilted reference
+    plane* tutorial, median error about 1% per degree of tilt), otherwise relative to the vertical (4a).
+    The exact result is :class:`~coxmunk.coxmunk.sunglint` with ``tilt`` and ``tilt_azi``.'''
+    from .slopes import pdf_gram_charlier
+    r = np.radians
+    ts, tv, ph, b, p = (r(np.asarray(a, dtype=float)) for a in (sza, vza, azi, tilt, tilt_azi))
+    s = np.stack(np.broadcast_arrays(np.sin(ts), 0 * ph, np.cos(ts)))
+    v = np.stack(np.broadcast_arrays(np.sin(tv) * np.cos(ph), np.sin(tv) * np.sin(ph), np.cos(tv)))
+    s, v = np.broadcast_arrays(s, v)
+    n = (s + v) / np.sqrt(((s + v) ** 2).sum(0))
+    zx = -n[0] / n[2] + np.tan(b) * np.cos(p)
+    zy = -n[1] / n[2] + np.tan(b) * np.sin(p)
+    w = r(wazi)
+    zup, zcr = np.cos(w) * zx + np.sin(w) * zy, -np.sin(w) * zx + np.cos(w) * zy
+    omega = np.arccos(np.clip((s * n).sum(0), -1, 1))
+    if local_cosines:
+        muv = sunglint._to_plane(*v, b, p)[2]
+        mun = sunglint._to_plane(*n, b, p)[2]
+    else:
+        muv, mun = v[2], n[2]
+    c = np.cos(omega)
+    rac = np.sqrt(m ** 2 - np.sin(omega) ** 2)
+    R11 = 0.5 * (((rac - m ** 2 * c) / (rac + m ** 2 * c)) ** 2 + ((c - rac) / (c + rac)) ** 2)
+    return np.pi * pdf_gram_charlier(zup, zcr, ws, stats) * R11 / (4 * s[2] * muv * mun ** 4)

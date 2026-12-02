@@ -168,6 +168,12 @@ class sunglint:
         x2, z2 = cb * x1 - sb * z, sb * x1 + cb * z
         return cp * x2 - sp * y1, sp * x2 + cp * y1, z2
 
+    def local_wind_azimuth(self, wazi):
+        r'''Azimuth (deg, in [0, 360)) in the tilted plane, counted from the local Sun azimuth, of the
+        horizontal wind direction ``wazi`` (deg, from the Sun azimuth): what ``wind_ref='global'`` uses.
+        Equal to ``wazi`` for a horizontal plane.'''
+        return np.degrees(self._local_wind_azimuth(np.radians(wazi))) % 360
+
     def _local_wind_azimuth(self, wazi):
         '''Azimuth (rad) of a horizontal wind direction `wazi` (rad, from the Sun azimuth) once projected
         in the tilted plane, counted from the local Sun azimuth.'''
