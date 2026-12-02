@@ -40,13 +40,20 @@ Create a dedicated environment and install `coxmunk` in it from PyPI:
 ```
 conda create -n coxmunk python=3.12
 conda activate coxmunk
-pip install coxmunk
+pip install "coxmunk[plot]"
 ```
 
 ### With pip
 
 ```
 pip install coxmunk
+```
+
+The computations only need numpy and scipy. For the plots (`coxmunk.plot`) and the `coxmunk`
+command, install the plotting dependencies as well:
+
+```
+pip install "coxmunk[plot]"
 ```
 
 ### Development version from GitHub
@@ -65,7 +72,7 @@ Clone [the repository](https://github.com/Tristanovsk/coxmunk) and install it in
 ```
 git clone https://github.com/Tristanovsk/coxmunk.git
 cd coxmunk
-pip install -e .
+pip install -e ".[plot]"
 ```
 
 Run the tests with:
@@ -88,7 +95,7 @@ The installation provides the `coxmunk` command:
 
 ```
 $ coxmunk --version
-coxmunk 1.3.1
+coxmunk 1.4.0
 $ coxmunk
 Usage:
   coxmunk <sza> <wind_speed> [--stats <stats>] [--wind_azi <wind_azi>] [--shadow] [--slope] [--figname <figname>]
@@ -103,6 +110,16 @@ from coxmunk import sunglint
 
 # geometry in degrees: solar zenith, viewing zenith, relative azimuth (180° = Sun and sensor in opposition)
 I, Q, U, V = sunglint(sza=30, vza=30, azi=180).sunglint(ws=5, wazi=0, stats='bh2006', shadow=True)
+```
+
+All the angles, the wind and the tilt of the sea surface can be numpy arrays, which broadcast
+together: a whole image is computed in one call.
+
+```python
+import numpy as np
+
+vza, azi = np.meshgrid(np.linspace(0, 60, 61), np.linspace(0, 360, 181))
+I, Q, U, V = sunglint(sza=30, vza=vza, azi=azi).sunglint(ws=5, stats='bh2006')   # arrays (181, 61)
 ```
 
 The full documentation, with the API reference and tutorials, is on

@@ -1,10 +1,20 @@
 __package__ = 'coxmunk'
-__version__ = '1.3.1'
+__version__ = '1.4.0'
 
 from .coxmunk import sunglint
 from .wind import whitecap_coverage, glint_whitecap, retrieve_wind_speed, glint_directions
 
 __all__ = ['sunglint', 'plot', 'whitecap_coverage', 'glint_whitecap', 'retrieve_wind_speed', 'glint_directions']
+
+
+def _cli():
+    """Entry point of the ``coxmunk`` command, which needs the plotting dependencies."""
+    try:
+        from .visu import main
+    except ImportError as e:
+        raise SystemExit(f'the coxmunk command needs the plotting dependencies ({e.name} is missing): '
+                         'pip install "coxmunk[plot]"')
+    return main()
 
 
 def __getattr__(name):
