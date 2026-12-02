@@ -1,5 +1,38 @@
 # Changelog
 
+## 1.5.0
+
+The functions written in the tutorials are now in the package, and the tutorials call them.
+
+### Added
+- `coxmunk.slopes`: slope densities (Gaussian, Student t, mixture, log-normal mosaic, compound
+  Gamma of Chapron et al. 2000, Gram-Charlier and its azimuthal mean), mean square slopes,
+  kurtosis and peakedness, brightness-to-MSS transfer function.
+- Statistics objects (`slopes.GramCharlier`, `Compound`, `LognormalMosaic`, `Custom`) accepted by
+  `sunglint(...).sunglint(stats=...)`: the glint with any slope distribution, with the Fresnel term,
+  facet tilt and shadowing of the package. The names (`'cm_iso'`, `'bh2006'`...) are unchanged.
+- `coxmunk.geometry`: glint angle, facet tilt, specular slopes, principal-plane scans.
+- `coxmunk.wind.equivalent_wind`: wind for which a statistics reproduces a glint, geometry by geometry.
+- `coxmunk.sun`: limb-darkened solar disk and the glint of the disk (`glint_disk`).
+- `coxmunk.kumatage`: observer above a flat or curved sea (`sea_point`, `horizon_dip`), Stokes image
+  of the glitter path in one call (`deck_view`, with a wind that can depend on the distance and the
+  solar disk), width of the path.
+- `coxmunk.surface`: swell spectra (Gaussian, JONSWAP), `SwellField`, glint over a surface tilted by
+  resolved slopes in satellite conventions (`glint_reflectance`, `glint_tilt_gradient`,
+  `glint_tilt_table`), small-tilt approximation (`glint_slope_shift`), swell rays and energy across a
+  current jet.
+- `coxmunk.sentinel2` (experimental): MSI viewing geometry with detectors and band time lags,
+  single-scattering atmosphere, scene simulation with MTF, noise and L1C digital numbers,
+  cross-spectrum analysis of the swell.
+- `sunglint.local_wind_azimuth`: the wind direction projected into a tilted plane.
+- Tests of all the new modules (`tests/test_slopes.py`, `tests/test_modules.py`).
+
+### Changed
+- All the tutorials call the package instead of their own copies of the equations; their printed
+  results are unchanged. The research tutorials open with their key results and end with
+  perspectives.
+- API reference: the new modules.
+
 ## 1.4.0
 
 ### Added
