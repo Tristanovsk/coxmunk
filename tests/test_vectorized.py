@@ -18,7 +18,11 @@ from make_reference import CASES  # noqa: E402
 # The tilted-plane geometry is now computed with explicit rotations instead of 3x3 matrix products: the
 # results differ by round-off, below 1e-12 of the glint. Components that vanish (U, V, Q near the principal
 # plane) are therefore compared with the size of the Stokes vector, I (or R_11 for the Fresnel column).
-RTOL = 1e-11
+RTOL = 1e-10  # one ulp of input moves I and P by up to ~2e-12: margin for other math libraries
+# U (column 2: U or R_31) in the principal plane is 0 in theory, but computed through arccos(cos sigma) with
+# cos sigma = +-1, which turns a one-ulp difference of the math library into ~sqrt(eps) ~ 1.5e-8 rad: U is
+# then a platform-dependent noise of order 1e-8 of I, in 1.3.1 as in 1.4.0. Bound it at 1e-6 of I.
+RTOL_U = 1e-6
 
 
 def assert_matches(new, ref, n_scaled=None):
@@ -29,9 +33,11 @@ def assert_matches(new, ref, n_scaled=None):
     assert same_nan.all(), f'{(~same_nan).sum()} NaN mismatches'
     n_scaled = ref.shape[-1] if n_scaled is None else n_scaled
     ok = ~np.isnan(ref)
-    scale = np.where(np.arange(ref.shape[-1]) < n_scaled, np.abs(ref[..., :1]), np.abs(ref))
+    col = np.arange(ref.shape[-1])
+    scale = np.where(col < n_scaled, np.abs(ref[..., :1]), np.abs(ref))
+    rtol = np.where((col == 2) & (n_scaled > 2), RTOL_U, RTOL)
     err = np.abs(new - ref)
-    bad = ok & (err > RTOL * scale)
+    bad = ok & (err > rtol * scale)
     assert not bad.any(), f'{bad.sum()} values differ, worst {np.max(np.where(bad, err / np.maximum(scale, 1e-300), 0)):.1e}'
 
 
