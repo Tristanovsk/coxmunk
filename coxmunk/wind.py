@@ -280,3 +280,55 @@ def glint_directions(geometries, ws, dws=1., noise=4e-4, **kwargs):
         I = np.array([sunglint(sza, vza, azi).sunglint(u, **kwargs)[0] for sza, vza, azi in geometries])
         glint |= mu_s * I > noise
     return glint
+
+
+def equivalent_wind(glint, sza, vza, azi, stats='cm_iso', near=None, ws_grid=np.linspace(0.05, 40, 800),
+                    **kwargs):
+    r'''
+    Wind speed for which the glint reflectance :math:`I` of ``stats`` equals ``glint``, geometry by
+    geometry.
+
+    The glint of a fixed geometry is not monotonic in the wind (it decreases near the specular
+    direction and increases far from it), so the equation can have several roots. They are bracketed
+    on ``ws_grid`` (one vectorized call of :meth:`~coxmunk.coxmunk.sunglint.sunglint` per geometry set)
+    and refined with Brent's method; the root closest to ``near`` (default: the smallest) is returned,
+    NaN when there is none.
+
+    Applied to a glint computed with another statistics, it gives the wind that a retrieval with
+    ``stats`` would find, e.g. a Gaussian retrieval over a sea with a heavy tail.
+
+    Parameters
+    ----------
+    glint : float or array_like
+        Glint reflectance :math:`I`.
+    sza, vza, azi : float or array_like
+        Geometry (deg), as in :class:`~coxmunk.coxmunk.sunglint`; broadcast with ``glint``.
+    stats : str or object, optional
+        Slope statistics of the retrieval.
+    near : float or array_like, optional
+        Root selection: the root closest to ``near``.
+    ws_grid : array_like, optional
+        Wind speeds (m/s) used to bracket the roots.
+    **kwargs
+        Other arguments of :meth:`~coxmunk.coxmunk.sunglint.sunglint` (``wazi``, ``shadow``...).
+
+    Returns
+    -------
+    float or numpy.ndarray
+        Equivalent wind speed (m/s).
+    '''
+    glint, sza, vza, azi = np.broadcast_arrays(*(np.asarray(a, dtype=float) for a in (glint, sza, vza, azi)))
+    near = np.broadcast_to(np.nan if near is None else np.asarray(near, dtype=float), glint.shape)
+    ws_grid = np.asarray(ws_grid, dtype=float)
+    I = sunglint(sza[..., None], vza[..., None], azi[..., None]).sunglint(ws_grid, stats=stats, **kwargs)[0]
+    d = I - glint[..., None]
+    out = np.full(glint.shape, np.nan)
+    for idx in np.ndindex(glint.shape):
+        brackets = np.where(np.diff(np.sign(d[idx])) != 0)[0]
+        if len(brackets) == 0:
+            continue
+        g = sunglint(sza[idx], vza[idx], azi[idx])
+        f = lambda u: g.sunglint(u, stats=stats, **kwargs)[0] - glint[idx]  # noqa: E731
+        roots = [optimize.brentq(f, ws_grid[i], ws_grid[i + 1]) for i in brackets]
+        out[idx] = min(roots) if np.isnan(near[idx]) else min(roots, key=lambda r: abs(r - near[idx]))
+    return out[()]
