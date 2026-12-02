@@ -1,0 +1,158 @@
+'''Tests of coxmunk.surface, coxmunk.sun, coxmunk.kumatage and coxmunk.sentinel2.'''
+import numpy as np
+import pytest
+
+from coxmunk import sunglint, surface, sun, kumatage, sentinel2
+
+
+# --------------------------------------------------------------------------- surface
+def swell(n=128, dx=10., Hs=1.5, seed=0, current=(0., 0.)):
+    k1 = 2 * np.pi * np.fft.fftfreq(n, dx)
+    KX, KY = np.meshgrid(k1, k1)
+    F = surface.gaussian_spectrum(KX, KY, 2 * np.pi / 150., np.radians(30.))
+    return surface.SwellField(F, k1, Hs, np.random.default_rng(seed), current), dx
+
+
+def test_swell_field_height_and_slopes():
+    sw, dx = swell()
+    zeta, zx, zy = sw.fields()
+    assert 4 * zeta.std() == pytest.approx(1.5, rel=1e-10)                 # exact by construction
+    # spectral slopes = finite differences of the elevation, up to the error of the centred difference,
+    # (k dx)^2 / 6 = 3 % at the peak (15 points per wavelength)
+    for g, z in ((np.gradient(zeta, dx, axis=1), zx), (np.gradient(zeta, dx, axis=0), zy)):
+        assert np.std(g[2:-2, 2:-2] - z[2:-2, 2:-2]) < 0.04 * z.std()
+
+
+def test_swell_field_dispersion():
+    # without current, a single component returns to itself after one period
+    sw, _ = swell()
+    i, j = np.unravel_index(np.argmax(sw.F), sw.F.shape)
+    T = 2 * np.pi / np.sqrt(surface.G * sw.K[i, j])
+    A0 = np.fft.fft2(sw.fields(0., which=('elevation',))[0])[i, j]
+    A1 = np.fft.fft2(sw.fields(T, which=('elevation',))[0])[i, j]
+    assert A1 == pytest.approx(A0, rel=1e-8)
+
+
+def test_jonswap_peak():
+    n, dx = 256, 5.
+    k1 = 2 * np.pi * np.fft.fftfreq(n, dx)
+    KE, KN = np.meshgrid(k1, k1)
+    F = surface.jonswap_spectrum(KE, KN, 12., 250.)
+    i, j = np.unravel_index(np.argmax(F), F.shape)
+    kp = (2 * np.pi / 12.) ** 2 / surface.G
+    assert np.hypot(KE[i, j], KN[i, j]) == pytest.approx(kp, rel=0.15)
+    assert np.degrees(np.arctan2(KE[i, j], KN[i, j])) % 360 == pytest.approx(250., abs=10.)
+
+
+def test_glint_tilt_table_and_reflectance():
+    tab = surface.glint_tilt_table(30., 10., 180., np.linspace(4, 6, 5))
+    # scipy's cubic RegularGridInterpolator is not exact at its nodes: ~1e-5, the accuracy of the table
+    for a, b in ((0., 0.), (0.032, -0.016), (0.03, -0.02)):
+        direct = sunglint(30., 10., 180., tilt=np.degrees(np.arctan(np.hypot(a, b))),
+                          tilt_azi=np.degrees(np.arctan2(-b, -a))).sunglint(5., stats='bh2006')[0]
+        assert np.exp(tab([[a, b, 5.]])[0]) == pytest.approx(direct, rel=1e-4)
+    # geographic conventions: flat sea = sunglint with the relative azimuth
+    rho = surface.glint_reflectance(30., 110., 20., 300., 5., 45.)
+    assert rho == pytest.approx(sunglint(30., 20., 190.).sunglint(5., -65., stats='bh2006')[0], rel=1e-12)
+    g = surface.glint_tilt_gradient(30., 110., 20., 300., 5., 45.)
+    assert g.shape == (2,) and np.isfinite(g).all()
+
+
+def test_slope_shift_converges_to_exact():
+    rng = np.random.default_rng(3)
+    geo = rng.uniform([10, 5, 0], [60, 50, 360], (400, 3)).T
+    exact = sunglint(*geo, tilt=1., tilt_azi=60.)
+    I = exact.sunglint(7., 0., stats='bh2006', shadow=False)[0] * exact.mu0 / np.cos(np.radians(geo[0]))
+    approx = surface.glint_slope_shift(*geo, 1., 60., 7.)
+    ok = I > 1e-2
+    assert np.median(np.abs(approx[ok] / I[ok] - 1)) < 0.03          # about 1 % per degree of tilt
+    flat = surface.glint_slope_shift(*geo, 0., 0., 7.)
+    I0 = sunglint(*geo).sunglint(7., 0., stats='bh2006', shadow=False)[0]
+    np.testing.assert_allclose(flat, I0, rtol=1e-10)
+
+
+def test_rays_and_jet():
+    # no current: straight rays at the group velocity
+    k = 2 * np.pi / 250.
+    R = surface.trace_rays([0.], [0.], [k], [0.], lambda y: (0 * y, 0 * y), 3600., nt=100)
+    assert R[-1, 0, 0] == pytest.approx(0.5 * np.sqrt(surface.G / k) * 3600., rel=1e-10)
+    # narrow spectrum: energy at the core of the jet, Longuet-Higgins & Stewart (1961)
+    U0, W, th0 = 1.5, 30e3, np.radians(20.)
+    E = surface.jet_energy_profile(np.array([-100e3, 0.]), U0, W, k, th0, np.radians(1.5))
+    kx0 = k * np.cos(th0)
+    k_core = (np.sqrt(surface.G * k) + kx0 * U0) ** 2 / surface.G
+    assert E[1] == pytest.approx(np.sin(2 * th0) / np.sin(2 * np.arccos(kx0 / k_core)), rel=0.02)
+
+
+# --------------------------------------------------------------------------- sun and kumatage
+def test_disk_samples_and_point_limit():
+    off, w = sun.disk_samples(2)
+    assert len(off) == 19 and w.sum() == pytest.approx(1)
+    assert np.all(np.hypot(*off.T) < sun.R_SUN)
+    S0 = sun.glint_disk(60., 40., 170., 5., n_rings=0, stats='bh2006')
+    np.testing.assert_allclose(S0, sunglint(60., 40., 170.).sunglint(5., stats='bh2006'), rtol=1e-12)
+
+
+def test_disk_close_to_point_for_a_high_sun():
+    vza = np.linspace(20, 50, 7)
+    disk = sun.glint_disk(40., vza, 180., 5., stats='bh2006')[0]
+    point = sunglint(40., vza, 180.).sunglint(5., stats='bh2006')[0]
+    np.testing.assert_allclose(disk, point, rtol=0.01)
+
+
+def test_sea_point_and_deck_view():
+    h = 20.
+    dip = kumatage.horizon_dip(h)
+    d, gamma = kumatage.sea_point(np.array([dip * 0.9, 1., 10.]), h)
+    assert np.isnan(d[0]) and d[2] < d[1]
+    assert d[2] == pytest.approx(h / np.tan(np.radians(10.)), rel=1e-3)        # nearly flat close by
+    delta, alpha = np.array([1., 5., 20.]), np.array([-5., 0., 5.])
+    flat = kumatage.deck_view(10., delta, alpha, 5., stats='bh2006')
+    ref = sunglint(80., 90. - delta[:, None], 180. + alpha[None, :]).sunglint(5., stats='bh2006')
+    np.testing.assert_allclose(np.array(flat), np.array(ref), rtol=1e-12)
+    curved = kumatage.deck_view(10., np.array([dip * 0.9, 5.]), alpha, 5., h=h, stats='bh2006')
+    assert np.isnan(curved[0][0]).all() and np.isfinite(curved[0][1]).all()
+    assert kumatage.path_width(np.array([[0., 2., 2., 0.]]), np.array([-3., -1., 1., 3.]))[0] == 2.
+
+
+# --------------------------------------------------------------------------- sentinel-2
+def test_msi_geometry():
+    msi = sentinel2.MSIGeometry()
+    assert msi.detector(-145e3) == 1 and msi.detector(145e3 - 1) == 12
+    X = 1e3                                           # inside detector 7 (odd: looking forward)
+    assert msi.detector(X) == 7
+    vza2, _, t2 = msi.view(X, 'B02')
+    vza12, _, t12 = msi.view(X, 'B12')
+    assert t12 - t2 == pytest.approx(-sentinel2.BANDS['B12']['tau'], rel=1e-12)   # odd/even sign convention
+    # odd/even parallax of B09-like offsets: about 46-50 km
+    assert 2 * msi.V * (msi.T0_DET + 2.59) == pytest.approx(48e3, rel=0.05)
+    assert 0 < vza2 < 12
+
+
+def test_atmosphere_and_scene():
+    atm = sentinel2.Atmosphere(22., 110.)
+    c = atm.components('B02', 5., 280.)
+    assert 0 < c['rho_path'] < 0.2 and 0 < c['T_dir'] < 1 and c['t_diff'] > c['T_dir']
+    assert atm.toa('B12', 5., 280., 0.) < atm.toa('B02', 5., 280., 0.)
+    n, dx = 64, 5.
+    k1 = 2 * np.pi * np.fft.fftfreq(n, dx)
+    KE, KN = np.meshgrid(k1, k1)
+    sw = surface.SwellField(surface.jonswap_spectrum(KE, KN, 12., 250.), k1, 2., np.random.default_rng(1))
+    X = np.full((n, n), -10e3)
+    scene = sentinel2.Scene(sw, X, dx, 22., 110., 5., 45., atm, rng=np.random.default_rng(2))
+    rho, dn, sig = scene.simulate_band('B04')
+    assert rho.shape == (n // 2, n // 2) and dn.dtype == np.uint16
+    assert sentinel2.dn_to_reflectance(dn).mean() == pytest.approx(rho.mean(), abs=5 * sig.mean())
+
+
+def test_cross_spectrum_direction():
+    # a plane wave moving toward 90 deg (East), seen twice dt apart
+    n, res, k = 128, 10., 2 * np.pi / 200.
+    x = np.arange(n) * res
+    E, N = np.meshgrid(x, x)
+    om, dt = np.sqrt(surface.G * k), 1.
+    a, b = np.cos(k * E), np.cos(k * E - om * dt)
+    out = sentinel2.cross_spectrum_analysis(a, b, dt, res, k, wave_to=90.)
+    assert out['direction'] == pytest.approx(90., abs=5.)
+    assert out['c_ratio'] == pytest.approx(1., rel=0.05)
+    assert out['ambiguity_removed'] == pytest.approx(1.)

@@ -168,6 +168,12 @@ class sunglint:
         x2, z2 = cb * x1 - sb * z, sb * x1 + cb * z
         return cp * x2 - sp * y1, sp * x2 + cp * y1, z2
 
+    def local_wind_azimuth(self, wazi):
+        r'''Azimuth (deg, in [0, 360)) in the tilted plane, counted from the local Sun azimuth, of the
+        horizontal wind direction ``wazi`` (deg, from the Sun azimuth): what ``wind_ref='global'`` uses.
+        Equal to ``wazi`` for a horizontal plane.'''
+        return np.degrees(self._local_wind_azimuth(np.radians(wazi))) % 360
+
     def _local_wind_azimuth(self, wazi):
         '''Azimuth (rad) of a horizontal wind direction `wazi` (rad, from the Sun azimuth) once projected
         in the tilted plane, counted from the local Sun azimuth.'''
@@ -431,8 +437,10 @@ class sunglint:
             Downwind direction :math:`\phi_w` (deg) counted counterclockwise from
             the Sun direction (e.g., ``wazi=0`` means the wind blows toward the Sun).
             For a tilted plane, see ``wind_ref``.
-        stats : {'cm_iso', 'cm_dir', 'bh2006', 'cm_iso_t', 'cm_iso_mix'}, optional
-            Wave slope statistics:
+        stats : {'cm_iso', 'cm_dir', 'bh2006', 'cm_iso_t', 'cm_iso_mix'} or object, optional
+            Wave slope statistics, a name or an object of :mod:`coxmunk.slopes`
+            (e.g. ``slopes.Compound(0.2)``, ``slopes.LognormalMosaic(1.3)``, or any
+            object with ``pdf(z_up, z_cr, ws)`` and ``variances(ws)``). The names are:
 
             * ``'cm_iso'``: isotropic Cox-Munk statistics [CoxMunk1954]_,
             * ``'cm_dir'``: directional Cox-Munk statistics [CoxMunk1954]_,
@@ -484,7 +492,11 @@ class sunglint:
               the first column of the rotated Fresnel matrix, the slope
               probability density, the facet tilt cosine and the shadowing factor.
         '''
-        if stats not in ('cm_iso', 'cm_iso_t', 'cm_iso_mix', 'cm_dir', 'bh2006'):
+        custom = not isinstance(stats, str)
+        if custom and not (hasattr(stats, 'pdf') and hasattr(stats, 'variances')):
+            raise ValueError('stats must be a name or a slope statistics object with pdf() and variances() '
+                             '(see coxmunk.slopes)')
+        if not custom and stats not in ('cm_iso', 'cm_iso_t', 'cm_iso_mix', 'cm_dir', 'bh2006'):
             raise ValueError(f'unknown slope statistics {stats!r}')
         if wind_ref not in ('local', 'global'):
             raise ValueError(f"wind_ref must be 'local' or 'global', not {wind_ref!r}")
@@ -515,7 +527,9 @@ class sunglint:
             R11 = 0.5 * (rl ** 2 + rr ** 2)
             R21 = 0.5 * (rl ** 2 - rr ** 2)
 
-            if stats in ('cm_iso', 'cm_iso_t', 'cm_iso_mix'):  # isotropic statistics
+            if custom:  # statistics object (coxmunk.slopes): variances for the shadowing
+                s_up2, s_cr2 = stats.variances(ws)
+            elif stats in ('cm_iso', 'cm_iso_t', 'cm_iso_mix'):  # isotropic statistics
                 sigma2 = sigma2_coef[0] + sigma2_coef[1] * ws
                 # mean square slope of the distribution, for the shadowing
                 sigma2_sh = (1 - f_tail) * sigma2 + f_tail * sigma2_tail if stats == 'cm_iso_mix' else sigma2
@@ -537,7 +551,11 @@ class sunglint:
             zx = -1 * (sinv * muazi + sin0) / (mu0 + muv)
             zy = -1 * (sinv * sinazi) / (mu0 + muv)
 
-            if stats == 'cm_iso':
+            if custom:
+                z_up = np.cos(wazi) * zx + np.sin(wazi) * zy
+                z_cr = -np.sin(wazi) * zx + np.cos(wazi) * zy
+                Pdist_ = stats.pdf(z_up, z_cr, ws)
+            elif stats == 'cm_iso':
                 Pdist_ = 1. / (np.pi * sigma2) * np.exp(- np.tan(thetaN) ** 2 / sigma2)
                 z_up, z_cr = zx, zy
             elif stats == 'cm_iso_t':
