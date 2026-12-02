@@ -39,7 +39,7 @@ GRAM_CHARLIER = {
 PRESETS = {
     's2_aeronet_2026': dict(stats='cm_iso_mix', sigma2_coef=(3e-3, 3.5e-3), f_tail=0.10, sigma2_tail=0.08),
 }
-'''Named sets of slope statistics for :meth:`coxmunk.coxmunk.sunglint.sunglint` (``preset=...``):
+r'''Named sets of slope statistics for :meth:`coxmunk.coxmunk.sunglint.sunglint` (``preset=...``):
 
 * ``'s2_aeronet_2026'``: Gaussian core of MSS :math:`0.003 + 0.0035\,U` plus 10% of wide slopes of MSS
   0.08 (``cm_iso_mix``), fitted on Sentinel-2 L1C matchups at AERONET-OC platforms with the wind of the
