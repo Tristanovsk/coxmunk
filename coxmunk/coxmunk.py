@@ -47,6 +47,9 @@ References
    *J. Geophys. Res.*, 111, C06005.
 .. [Munk2009] Munk, W. (2009). An inconvenient sea truth: spread, steepness, and
    skewness of surface slopes. *Annu. Rev. Mar. Sci.*, 1, 377-415.
+.. [Harmel2026] Harmel, T. (2026). radcalnet_oc: validation of the TOA simulations
+   on Sentinel-2 L1C matchups at AERONET-OC sites, heavy-tailed slope statistics of
+   the sunglint (validation report, November 2026).
 .. [RossDion2005] Ross, V., Dion, D. and Potvin, G. (2005). Detailed analytical approach
    to the Gaussian surface bidirectional reflectance distribution function
    specular component applied to the sea surface. *J. Opt. Soc. Am. A*, 22(11), 2442-2453.
@@ -220,7 +223,8 @@ class sunglint:
 
         return sza_l, vza_l, azi_l, psi
 
-    def sunglint(self, ws, wazi=0, stats='cm_dir', shadow=True, slope=False):
+    def sunglint(self, ws, wazi=0, stats='cm_dir', shadow=True, slope=False, nu=7., f_tail=0.05,
+                 sigma2_tail=0.12, sigma2_coef=(3e-3, 512e-5)):
         r'''
         Compute the Stokes vector of the sunglint for a given wind.
 
@@ -255,6 +259,35 @@ class sunglint:
 
             \sigma^2 = 0.003 + 5.12\times10^{-3}\,U, \qquad
             P = \frac{1}{\pi\sigma^2} \exp\left(-\frac{\tan^2\theta_n}{\sigma^2}\right)
+
+        The coefficients of :math:`\sigma^2 = s_0 + s_1 U` can be changed with
+        ``sigma2_coef = (s0, s1)``.
+
+        **Heavy-tailed isotropic statistics** (``stats='cm_iso_t'`` or
+        ``'cm_iso_mix'``), fitted on Sentinel-2 matchups at AERONET-OC platforms
+        in the radcalnet_oc package [Harmel2026]_. With
+        :math:`t^2 = \tan^2\theta_n` and the same :math:`\sigma^2` as
+        ``cm_iso``:
+
+        * ``cm_iso_t``: 2-D Student t with :math:`\nu` degrees of freedom and
+          the same mean square slope,
+
+          .. math::
+
+              P = \frac{1}{2\pi s^2}\left(1 + \frac{t^2}{\nu s^2}\right)^{-(\nu+2)/2},
+              \qquad s^2 = \sigma^2\,\frac{\nu - 2}{2\nu}
+
+        * ``cm_iso_mix``: the Gaussian plus a fraction :math:`f` of wide slopes
+          of mean square slope :math:`\sigma_t^2`,
+
+          .. math::
+
+              P = \frac{1 - f}{\pi\sigma^2} e^{-t^2/\sigma^2}
+                + \frac{f}{\pi\sigma_t^2} e^{-t^2/\sigma_t^2}
+
+        Both reduce to ``cm_iso`` for :math:`\nu \to \infty` and :math:`f = 0`.
+        The shadowing uses the mean square slope of the distribution
+        (:math:`(1-f)\sigma^2 + f\sigma_t^2` for the mixture).
 
         **Anisotropic statistics** (``stats='cm_dir'`` or ``'bh2006'``). The
         Gram-Charlier expansion is written with the convention of [Munk2009]_,
@@ -358,18 +391,35 @@ class sunglint:
             the Sun direction (e.g., ``wazi=0`` means the wind blows toward the Sun).
             For a tilted plane, it is counted in the plane from the local Sun
             azimuth (see :meth:`local_geometry`).
-        stats : {'cm_iso', 'cm_dir', 'bh2006'}, optional
+        stats : {'cm_iso', 'cm_dir', 'bh2006', 'cm_iso_t', 'cm_iso_mix'}, optional
             Wave slope statistics:
 
             * ``'cm_iso'``: isotropic Cox-Munk statistics [CoxMunk1954]_,
             * ``'cm_dir'``: directional Cox-Munk statistics [CoxMunk1954]_,
-            * ``'bh2006'``: reassessment of [BreonHenriot2006]_.
+            * ``'bh2006'``: reassessment of [BreonHenriot2006]_,
+            * ``'cm_iso_t'``: isotropic Student t with the Cox-Munk mean square
+              slope (heavy tail),
+            * ``'cm_iso_mix'``: isotropic Cox-Munk Gaussian plus a fraction
+              ``f_tail`` of wide slopes (heavy tail).
         shadow : bool, optional
             If True, apply the shadowing/hiding correction of
             [RossDion2005]_ and [RossDion2007]_. With ``'cm_iso'``, the upwind
             and crosswind variances are both set to :math:`\sigma^2/2`.
         slope : bool or str, optional
             Selects the output (see Returns).
+        nu : float, optional
+            Degrees of freedom of ``'cm_iso_t'`` (> 2).
+        f_tail : float, optional
+            Fraction of wide slopes of ``'cm_iso_mix'``.
+        sigma2_tail : float, optional
+            Total mean square slope of the wide component of ``'cm_iso_mix'``.
+        sigma2_coef : tuple of float, optional
+            ``(s0, s1)`` of the mean square slope :math:`\sigma^2 = s_0 + s_1 U`
+            of the isotropic statistics (``'cm_iso'``, ``'cm_iso_t'``, core of
+            ``'cm_iso_mix'``); Cox-Munk (0.003, 0.00512) by default.
+            (0.003, 0.0035), with ``f_tail=0.10`` and ``sigma2_tail=0.08``, fits
+            the Sentinel-2 matchups of [Harmel2026]_ with the wind of the
+            platform.
 
         Returns
         -------
@@ -407,10 +457,12 @@ class sunglint:
 
         Rf = self.fresnel(omega)
 
-        if stats == 'cm_iso':  # Original isotropic Cox Munk statistics
-            sigma2 = 3e-3 + 512e-5 * ws
-            s_cr2 = sigma2 / 2
-            s_up2 = sigma2 / 2
+        if stats in ('cm_iso', 'cm_iso_t', 'cm_iso_mix'):  # isotropic statistics
+            sigma2 = sigma2_coef[0] + sigma2_coef[1] * ws
+            # mean square slope of the distribution, for the shadowing
+            sigma2_sh = (1 - f_tail) * sigma2 + f_tail * sigma2_tail if stats == 'cm_iso_mix' else sigma2
+            s_cr2 = sigma2_sh / 2
+            s_up2 = sigma2_sh / 2
         elif stats == 'cm_dir':  # historical values from directional COX MUNK
             s_cr2 = 0.003 + 1.92e-3 * ws
             s_up2 = 3.16e-3 * ws
@@ -441,6 +493,17 @@ class sunglint:
             Pdist_ = 1. / (np.pi * sigma2) * np.exp(- np.tan(thetaN) ** 2 / sigma2)
 
             z_up,z_cr=zx,zy
+        elif stats == 'cm_iso_t':
+            # 2-D Student t, scale s2 per axis, variance s2 nu / (nu - 2) = sigma2 / 2 per axis
+            s2 = sigma2 * (nu - 2) / (2 * nu)
+            Pdist_ = 1. / (2 * np.pi * s2) * (1 + np.tan(thetaN) ** 2 / (nu * s2)) ** (-(nu + 2) / 2)
+            z_up, z_cr = zx, zy
+        elif stats == 'cm_iso_mix':
+            # Gaussian core plus a fraction f_tail of wide slopes (steep facets)
+            t2 = np.tan(thetaN) ** 2
+            Pdist_ = ((1 - f_tail) / (np.pi * sigma2) * np.exp(-t2 / sigma2) +
+                      f_tail / (np.pi * sigma2_tail) * np.exp(-t2 / sigma2_tail))
+            z_up, z_cr = zx, zy
         else:
             sigma2 = s_cr2 + s_up2
 

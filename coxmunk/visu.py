@@ -15,6 +15,8 @@ Options:
                     - `cm_iso`, original isotropic Cox Munk statistics
                     - `cm_dir`, historical values from directional COX MUNK
                     - `bh2006`, reassessment from Breon Henriot 2006 JGR
+                    - `cm_iso_t`, isotropic Student t (heavy tail, nu=7)
+                    - `cm_iso_mix`, isotropic Gaussian + 5% wide slopes (heavy tail)
                     [default: cm_iso]
   --wind_azi wind_azi  Azimuth of wind direction from the Principal plane
                         [default: 0]
