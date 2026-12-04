@@ -122,3 +122,23 @@ def test_looking_down_flat_limit_and_polarization():
         # flat surface: DoLP of the transmitted light = T21/T11 at the refraction angles
         T11, T21, _ = fresnel_transmission(np.cos(np.radians(vza)), M)
         assert Q / I == pytest.approx(T21 / T11, rel=2e-2)
+
+
+def test_wave_focusing_energy_and_focal_depth():
+    from coxmunk.transmission import refracted_irradiance_1d
+    x = np.arange(2 ** 14) * 2e-4
+    eta = 0.003 * np.cos(2 * np.pi * x / 0.2048) + 0.01 * np.cos(2 * np.pi * 3 * x / x.size / 2e-4 + 1)
+    for sza in (0., 40.):
+        _, E = refracted_irradiance_1d(x, eta, sza, [0.3, 3.])
+        mean = transmitted_fraction_slopes(0., 0.01) if sza == 0 else None
+        np.testing.assert_allclose(E[0].mean(), E[1].mean(), rtol=1e-12)      # energy conserved with depth
+        if mean is not None:
+            assert E[0].mean() == pytest.approx(mean, rel=2e-3)
+    # a sinusoid focuses at the thin-lens depth m / ((m - 1) a k^2)
+    lam, a = 0.2, 0.002
+    k = 2 * np.pi / lam
+    x = np.arange(2 ** 14) * 4 * lam / 2 ** 14
+    f = M / ((M - 1) * a * k * k)
+    D = np.linspace(0.3 * f, 2 * f, 200)
+    _, E = refracted_irradiance_1d(x, a * np.cos(k * x), 0., D, nbins=1024)
+    assert D[np.argmax(E.max(axis=1))] == pytest.approx(f, rel=0.1)

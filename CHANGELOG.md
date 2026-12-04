@@ -14,6 +14,9 @@
   radiance just below it (any angular distribution, with the polarization added by the interface), by the
   reciprocity of the transmission function; tutorial `transmission_looking_down` (rough against flat-surface
   factor $(1-\rho)/m^2$, light from beyond the critical angle, anisotropic upwelling radiance, polarization).
+- Wave focusing: `transmission.refracted_irradiance_1d`, the irradiance under a 1-D wavy surface by ray
+  tracing (caustics); research notebook `wave_focusing` (focal depth of a wave, flicker against depth, detector
+  size and solar disk, flicker spectrum).
 
 ## 1.6.0
 

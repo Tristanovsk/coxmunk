@@ -19,3 +19,4 @@ the sea, and other open questions.
    sentinel2_swell_glint
    heavy_tailed_slopes
    underwater_sun_glitter
+   wave_focusing

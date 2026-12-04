@@ -346,6 +346,7 @@ def transmitted_upwelling(vza, ws, L_u=None, wazi=0., n_dev=300, n_psi=144, max_
         travelling upwards in the direction of zenith angle ``theta_w`` and azimuth ``phi_w`` counted from the
         azimuth of the sensor (0: towards the sensor side); None: isotropic, 1.
     :param wazi: downwind azimuth (deg) counted from the azimuth of the sensor.
+
     The other arguments: as :func:`transmitted_fraction` and :meth:`underwater_sunglint.sunglint`.
     '''
     t0 = np.radians(refracted_sun(vza, m))
@@ -380,3 +381,53 @@ def transmitted_upwelling(vza, ws, L_u=None, wazi=0., n_dev=300, n_psi=144, max_
     w = np.where(up, Lu * u[..., 2] / np.pi, 0.) * \
         ((np.cos(edges[:-1]) - np.cos(edges[1:]))[:, None] * (2 * np.pi / n_psi))
     return [float(np.sum(I * w)), float(np.sum(pol * np.cos(2 * chi) * w)), float(np.sum(pol * np.sin(2 * chi) * w))]
+
+
+def refracted_irradiance_1d(x, eta, sza, depths, m=1.334, nbins=None, slope=None):
+    r'''
+    Wave focusing: downward irradiance under a 1-D periodic surface :math:`\eta(x)` lit by the Sun in the
+    :math:`(x, z)` plane, by ray tracing (vector Snell's law on the local surface, Fresnel transmittance).
+
+    Each surface sample of width :math:`dx` intercepts the flux :math:`E_\odot\,\cos\omega\,\sqrt{1+\eta'^2}\,dx`
+    (:math:`\omega` the local angle of incidence) and transmits :math:`T_{11}(\omega)` of it along the refracted
+    ray, which crosses the depth :math:`D` (below the mean level) at
+    :math:`x + (\eta + D)\,t_x/|t_z|`. The rays are binned at each depth; the irradiance is normalized by the
+    irradiance on a horizontal surface above the water, :math:`E_\odot\cos\theta_s`, so that its mean over the
+    period is the transmitted fraction (no attenuation by the water; shadowing of a facet by a crest ignored).
+    The geometry is that of cylindrical waves: a 2-D sea focuses less sharply.
+
+    :param x: uniform, periodic grid (m), the period being ``len(x) * dx``.
+    :param eta: surface elevation (m) on ``x``.
+    :param sza: solar zenith angle (deg); the Sun is towards +x (its light travels towards -x).
+    :param depths: depths below the mean level (m).
+    :param nbins: number of bins over the period (default ``len(x) // 8``).
+    :param slope: :math:`\eta'(x)` if known (default: spectral derivative of ``eta``).
+    :return: ``(xc, E)``, the bin centres and the irradiance, of shape ``(len(depths), nbins)``.
+    '''
+    x = np.asarray(x, dtype=float)
+    eta = np.asarray(eta, dtype=float)
+    n = len(x)
+    dx = x[1] - x[0]
+    L = n * dx
+    if slope is None:
+        k = 2 * np.pi * np.fft.rfftfreq(n, dx)
+        slope = np.fft.irfft(1j * k * np.fft.rfft(eta), n)
+    nbins = nbins or n // 8
+    th = np.radians(sza)
+    d = np.array([-np.sin(th), -np.cos(th)])                         # propagation of the sunlight
+    norm = np.sqrt(1 + slope ** 2)
+    nx, nz = -slope / norm, 1. / norm                                # upward normal
+    cos_i = -(d[0] * nx + d[1] * nz)
+    lit = cos_i > 0
+    cos_i = np.clip(cos_i, 0, 1)
+    cos_t = np.sqrt(1 - (1 - cos_i ** 2) / m ** 2)
+    tx = d[0] / m + (cos_i / m - cos_t) * nx
+    tz = d[1] / m + (cos_i / m - cos_t) * nz
+    w = np.where(lit, cos_i * norm / np.cos(th) * fresnel_transmission(cos_i, m)[0], 0.)
+    edges = np.linspace(x[0] - dx / 2, x[0] - dx / 2 + L, nbins + 1)
+    E = np.empty((len(np.atleast_1d(depths)), nbins))
+    for j, D in enumerate(np.atleast_1d(depths)):
+        xl = x + (eta + D) * tx / np.abs(tz)
+        xl = (xl - edges[0]) % L + edges[0]
+        E[j] = np.histogram(xl, bins=edges, weights=w)[0] * dx / (L / nbins)
+    return 0.5 * (edges[1:] + edges[:-1]), E
