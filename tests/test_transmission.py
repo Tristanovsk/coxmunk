@@ -1,0 +1,104 @@
+import numpy as np
+import pytest
+
+from coxmunk import sunglint, slopes
+from coxmunk.transmission import (underwater_sunglint, refracted_sun, snell_window, fresnel_transmission,
+                                  slope_pdf, transmitted_fraction, transmitted_fraction_slopes,
+                                  underwater_glint_disk)
+
+M = 1.334
+
+
+def test_fresnel_transmission_is_one_minus_reflection():
+    c = np.linspace(0.01, 1, 60)
+    T11, T21, T33 = fresnel_transmission(c, M)
+    rl, rr = sunglint(0, 0, 0, m=M)._fresnel_amplitudes(np.arccos(c))
+    np.testing.assert_allclose(T11, 1 - 0.5 * (rl ** 2 + rr ** 2), atol=1e-14)
+    assert (T21 >= 0).all()
+    assert (T11 ** 2 + 1e-12 >= T21 ** 2 + T33 ** 2).all()
+
+
+def test_flat_geometry():
+    assert snell_window(M) == pytest.approx(48.558, abs=0.001)
+    h, cos_i, cos_t, valid = underwater_sunglint(30, refracted_sun(30, M), 0, m=M).facet()
+    np.testing.assert_allclose(h, [0, 0, 1], atol=1e-12)
+    assert valid
+
+
+def test_snell_law_on_the_facets():
+    g = underwater_sunglint(40, [5, 20, 35, 30], [0, 30, 170, 90], m=M)
+    h, cos_i, cos_t, valid = g.facet()
+    np.testing.assert_allclose(np.sqrt(1 - cos_i ** 2), M * np.sqrt(1 - cos_t ** 2), atol=1e-12)
+    # no facet can deviate a ray by more than arccos(1/m)
+    s_u = np.sum(g.s * g.u, axis=-1)
+    assert (valid == (s_u > 1 / M)).all()
+
+
+@pytest.mark.parametrize('sza', [0., 30., 60., 75.])
+@pytest.mark.parametrize('ws', [2., 10.])
+def test_energy_direction_space_equals_slope_space(sza, ws):
+    """the integral of the transmission function over the directions equals the slope-space integral"""
+    assert transmitted_fraction(sza, ws) == pytest.approx(transmitted_fraction_slopes(sza, ws), rel=3e-4)
+
+
+def test_flat_limit_of_the_transmitted_fraction():
+    for sza in (0., 30., 60.):
+        rl, rr = sunglint(0, 0, 0, m=M)._fresnel_amplitudes(np.radians(max(sza, 1e-9)))
+        assert transmitted_fraction(sza, 0.01) == pytest.approx(1 - 0.5 * (rl ** 2 + rr ** 2), rel=2e-3)
+
+
+@pytest.mark.parametrize('stats,kw', [('cm_iso', {}), ('cm_iso_t', {'nu': 5.}),
+                                      ('cm_iso_mix', {'f_tail': 0.1, 'sigma2_tail': 0.08}),
+                                      ('cm_dir', {}), ('bh2006', {}), (slopes.Compound(0.2), {})])
+def test_slope_pdf_matches_the_reflection(stats, kw):
+    sza, vza, azi = np.meshgrid([20, 50], [10, 30, 60], [0, 60, 150], indexing='ij')
+    z_up, z_cr, _, P = sunglint(sza, vza, azi).sunglint(7, 40, stats=stats, slope=True, **kw)
+    np.testing.assert_allclose(slope_pdf(z_up, z_cr, 7, stats, **kw)[0], P, rtol=1e-12)
+
+
+def test_preset():
+    a = underwater_sunglint(30, 25, 10).sunglint(5, preset='s2_aeronet_2026')[0]
+    b = underwater_sunglint(30, 25, 10).sunglint(5, stats='cm_iso_mix', f_tail=0.10, sigma2_tail=0.08,
+                                                 sigma2_coef=(3e-3, 3.5e-3))[0]
+    assert a == pytest.approx(b, rel=1e-12)
+
+
+def test_symmetry_and_polarization():
+    I, Q, U, V = underwater_sunglint(50, 30, [25, -25]).sunglint(5, 0, stats='bh2006')
+    assert I[0] == pytest.approx(I[1], rel=1e-12)
+    assert Q[0] == pytest.approx(Q[1], rel=1e-12)
+    assert U[0] == pytest.approx(-U[1], rel=1e-12)
+    # the refracted Sun is polarized in its vertical plane (parallel to the plane of incidence)
+    I, Q, U, V = underwater_sunglint(60, refracted_sun(60), 0).sunglint(5)
+    assert Q > 0 and abs(U) < 1e-12 * I
+
+
+def test_outside_of_the_refraction_cone_is_zero():
+    # looking more than arccos(1/m) away from the Sun, or down
+    assert underwater_sunglint(30, 80, 180).sunglint(10)[0] == 0.
+    assert underwater_sunglint(30, 95, 0).sunglint(10)[0] == 0.
+
+
+def test_vectorized_matches_scalar():
+    uza, azi, ws = np.array([10., 20., 30.]), np.array([0., 40., 90.]), np.array([3., 6., 9.])
+    vec = underwater_sunglint(40, uza, azi).sunglint(ws, 30, stats='bh2006', shadow=True)
+    for k in range(3):
+        sca = underwater_sunglint(40, uza[k], azi[k]).sunglint(ws[k], 30, stats='bh2006', shadow=True)
+        np.testing.assert_allclose([v[k] for v in vec], sca, rtol=1e-12)
+
+
+def test_basic_radiance_and_mean_slope():
+    g = underwater_sunglint(30, 22, 5)
+    assert g.sunglint(5, basic=True)[0] == pytest.approx(g.sunglint(5)[0] / M ** 2, rel=1e-12)
+    # a mean slope moves the glitter: the peak follows the refraction through the tilted plane
+    tilt = 0.05
+    uz = np.linspace(5, 40, 701)
+    I0 = underwater_sunglint(30, uz, 0).sunglint(2)[0]
+    I1 = underwater_sunglint(30, uz, 0).sunglint(2, mean_slope=(tilt, 0.))[0]
+    assert uz[np.argmax(I1)] != uz[np.argmax(I0)]
+
+
+def test_disk_reduces_to_point_sun():
+    a = underwater_glint_disk(40, refracted_sun(40) + 1, 0, 5, n_rings=0)[0]
+    b = underwater_sunglint(40, refracted_sun(40) + 1, 0).sunglint(5)[0]
+    assert a == pytest.approx(b, rel=1e-12)

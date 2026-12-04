@@ -1,0 +1,322 @@
+r'''
+Sunglint in transmission: the Sun seen from below a wind-roughened sea surface.
+
+An observer under water looking up sees the Sun refracted by the wave facets: the *underwater sun glitter*.
+It is the transmitted counterpart of the reflected glint of :class:`coxmunk.coxmunk.sunglint`, with the same
+facet model and slope statistics [CoxMunk1954]_. A facet transmits the sunlight towards the observer when its
+normal is the *refraction half-vector*
+
+.. math::
+
+    \mathbf{h} = \frac{m\,\mathbf{u} - \mathbf{s}}{\lVert m\,\mathbf{u} - \mathbf{s}\rVert},
+
+:math:`\mathbf{s}` being the direction towards the Sun (in air), :math:`\mathbf{u}` the looking direction of the
+observer (towards the surface, in water) and :math:`m` the refractive index of water: the tangential components
+of :math:`\mathbf{s}` and :math:`m\,\mathbf{u}` are equal (Snell's law). The radiance just below the surface is
+given by the transmission part of the rough-dielectric microfacet model [Walter2007]_,
+
+.. math::
+
+    L_w(\mathbf{u}) = E_\odot\,\mu_s\, f_t, \qquad
+    f_t = \frac{(\mathbf{s}\cdot\mathbf{h})\,(\mathbf{u}\cdot\mathbf{h})}{\mu_s\,\mu_u}\;
+          \frac{m^2\,T_{11}(\omega)\,P(z_{up}, z_{cr})\,SH}
+               {\cos^4\theta_n\,\left(\mathbf{s}\cdot\mathbf{h} - m\,\mathbf{u}\cdot\mathbf{h}\right)^2},
+
+with :math:`E_\odot` the solar irradiance normal to the beam, :math:`\mu_s = \cos\theta_s`,
+:math:`\mu_u = \cos\theta_u`, :math:`\omega` the angle of incidence on the facet
+(:math:`\cos\omega = \mathbf{s}\cdot\mathbf{h}`), :math:`T_{11} = 1 - R_{11}` the Fresnel transmittance,
+:math:`P` the slope density, :math:`\theta_n` the facet tilt and :math:`SH` the shadowing factor. The output of
+:meth:`underwater_sunglint.sunglint` is :math:`\pi f_t`, the analogue of the glint reflectance
+:math:`\pi f_r` of :class:`~coxmunk.coxmunk.sunglint`: the radiance in units of :math:`E_\odot\mu_s/\pi`. It
+includes the :math:`m^2` gain of the radiance across the interface; ``basic=True`` divides it out (basic
+radiance :math:`L/m^2`).
+
+Geometry conventions
+--------------------
+* The Sun is at zenith angle :math:`\theta_s` and azimuth 0 (in air).
+* The observer looks up along :math:`\mathbf{u} = (\sin\theta_u\cos\phi, \sin\theta_u\sin\phi, \cos\theta_u)`:
+  :math:`\theta_u` (``uza``) is counted from the upward vertical (0: looking at the zenith) and the azimuth
+  :math:`\phi` (``azi``) from the Sun azimuth, **0 when looking towards the Sun** (the refracted Sun is at
+  :math:`\theta_u = \arcsin(\sin\theta_s/m)`, :math:`\phi = 0`). Note the difference with the reflection,
+  where :math:`\phi = 180°` points to the specular direction.
+* The wind azimuth :math:`\phi_w` (``wazi``) is the downwind direction counted from the Sun azimuth
+  counterclockwise, as in :class:`~coxmunk.coxmunk.sunglint`.
+* The facet slopes are :math:`z_x = -h_x/h_z`, :math:`z_y = -h_y/h_z` (same convention as the reflection).
+
+A refracting facet exists only if both the Sun and the observer are above it: :math:`\mathbf{s}\cdot\mathbf{u} >
+1/m`, i.e. the looking direction is within :math:`\arccos(1/m) \approx 41.4°` of the direction of the Sun (the
+largest deviation of a refracted ray), and :math:`h_z > 0`. Elsewhere the transmitted glint is 0.
+
+References
+----------
+.. [Walter2007] Walter, B., Marschner, S. R., Li, H. and Torrance, K. E. (2007). Microfacet models for refraction
+   through rough surfaces. *Proc. Eurographics Symposium on Rendering*, 195-206.
+'''
+import numpy as np
+
+from .coxmunk import sunglint as _reflection
+from . import slopes as _slopes
+
+_STATS = ('cm_iso', 'cm_iso_t', 'cm_iso_mix', 'cm_dir', 'bh2006')
+
+
+def snell_window(m=1.334):
+    '''Half-angle (deg) of Snell's window, :math:`\\arcsin(1/m)`: the whole sky above a flat surface is seen
+    within this cone around the zenith.'''
+    return np.degrees(np.arcsin(1. / m))
+
+
+def refracted_sun(sza, m=1.334):
+    '''Zenith angle (deg) of the Sun seen from under a flat surface, :math:`\\arcsin(\\sin\\theta_s/m)`.'''
+    return np.degrees(np.arcsin(np.sin(np.radians(sza)) / m))
+
+
+def fresnel_transmission(cos_i, m=1.334):
+    r'''
+    First column of the Fresnel transmission matrix of the air-water interface (light from the air), for the
+    radiant flux: :math:`(T_{11}, T_{21})` with
+
+    .. math::
+
+        t_l = \frac{2\cos\omega}{m\cos\omega + \cos\omega_t}, \quad
+        t_r = \frac{2\cos\omega}{\cos\omega + m\cos\omega_t}, \quad
+        T_{11} = \frac{m\cos\omega_t}{2\cos\omega}(t_l^2 + t_r^2), \quad
+        T_{21} = \frac{m\cos\omega_t}{2\cos\omega}(t_l^2 - t_r^2),
+
+    :math:`\omega` the angle of incidence (cosine ``cos_i``) and :math:`\omega_t` the angle of refraction, so
+    that :math:`T_{11} = 1 - R_{11}` (no absorption). :math:`T_{21} > 0`: the transmitted light is polarized
+    parallel to the plane of incidence. Also returns :math:`T_{33} = \frac{m\cos\omega_t}{\cos\omega} t_l t_r`.
+    '''
+    cos_i = np.asarray(cos_i, dtype=float)
+    sin_t2 = (1 - cos_i ** 2) / m ** 2
+    cos_t = np.sqrt(np.clip(1 - sin_t2, 0, 1))
+    tl = 2 * cos_i / (m * cos_i + cos_t)
+    tr = 2 * cos_i / (cos_i + m * cos_t)
+    k = np.divide(m * cos_t, cos_i, out=np.zeros_like(cos_t), where=cos_i > 0)
+    return 0.5 * k * (tl ** 2 + tr ** 2), 0.5 * k * (tl ** 2 - tr ** 2), k * tl * tr
+
+
+def slope_pdf(z_up, z_cr, ws, stats='cm_iso', nu=7., f_tail=0.05, sigma2_tail=0.12,
+              sigma2_coef=(3e-3, 5.12e-3), preset=None):
+    '''Slope density :math:`P(z_{up}, z_{cr})` of the statistics of :meth:`coxmunk.coxmunk.sunglint.sunglint`
+    (same names, parameters and presets; or a statistics object of :mod:`coxmunk.slopes`), and the upwind and
+    crosswind slope variances used by the shadowing. Returns ``(P, s_up2, s_cr2)``.'''
+    if preset is not None:
+        if preset not in _slopes.PRESETS:
+            raise ValueError(f'unknown preset {preset!r}, available: {sorted(_slopes.PRESETS)}')
+        p = _slopes.PRESETS[preset]
+        stats = p['stats']
+        nu, f_tail = p.get('nu', nu), p.get('f_tail', f_tail)
+        sigma2_tail, sigma2_coef = p.get('sigma2_tail', sigma2_tail), p.get('sigma2_coef', sigma2_coef)
+    ws = np.asarray(ws, dtype=float)
+    if not isinstance(stats, str):
+        if not (hasattr(stats, 'pdf') and hasattr(stats, 'variances')):
+            raise ValueError('stats must be a name or a slope statistics object of coxmunk.slopes')
+        s_up2, s_cr2 = stats.variances(ws)
+        return stats.pdf(z_up, z_cr, ws), s_up2, s_cr2
+    if stats not in _STATS:
+        raise ValueError(f'unknown slope statistics {stats!r}')
+    if stats in ('cm_dir', 'bh2006'):
+        g = _slopes.GRAM_CHARLIER[stats]
+        return _slopes.pdf_gram_charlier(z_up, z_cr, ws, stats), g['s_up2'](ws), g['s_cr2'](ws)
+    sigma2 = sigma2_coef[0] + sigma2_coef[1] * ws
+    t2 = z_up ** 2 + z_cr ** 2
+    if stats == 'cm_iso':
+        P, mss = _slopes.pdf_gaussian(t2, sigma2), sigma2
+    elif stats == 'cm_iso_t':
+        P, mss = _slopes.pdf_student(t2, sigma2, nu), sigma2
+    else:
+        P = _slopes.pdf_mixture(t2, sigma2, f_tail, sigma2_tail)
+        mss = (1 - f_tail) * sigma2 + f_tail * sigma2_tail
+    return P, mss / 2, mss / 2
+
+
+class underwater_sunglint:
+    r'''
+    Transmitted sunglint seen by an observer under water looking up (see the module documentation for the
+    model and the conventions).
+
+    Parameters
+    ----------
+    sza : float or array_like
+        Solar zenith angle :math:`\theta_s` (deg), in air.
+    uza : float or array_like
+        Zenith angle :math:`\theta_u` (deg) of the looking direction, counted from the upward vertical.
+    azi : float or array_like
+        Azimuth :math:`\phi` (deg) of the looking direction from the Sun azimuth (0: towards the Sun).
+    m : float, optional
+        Refractive index of water (default 1.334).
+
+    Notes
+    -----
+    All angles broadcast together, and with ``ws`` and ``wazi`` of :meth:`sunglint`.
+
+    Examples
+    --------
+    >>> from coxmunk.transmission import underwater_sunglint, refracted_sun
+    >>> g = underwater_sunglint(sza=30, uza=refracted_sun(30), azi=0)
+    >>> I, Q, U, V = g.sunglint(ws=5, stats='cm_iso')
+    '''
+
+    def __init__(self, sza, uza, azi, m=1.334):
+        self.m = m
+        sza, uza, azi = np.broadcast_arrays(*(np.radians(np.asarray(a, dtype=float)) for a in (sza, uza, azi)))
+        self.sza, self.uza, self.azi = sza, uza, azi
+        self.s = np.stack([np.sin(sza), 0. * sza, np.cos(sza)], axis=-1)
+        self.u = np.stack([np.sin(uza) * np.cos(azi), np.sin(uza) * np.sin(azi), np.cos(uza)], axis=-1)
+
+    def facet(self):
+        '''Refracting facet: unit normal :math:`\\mathbf{h}` (..., 3), :math:`\\cos\\omega = \\mathbf{s}\\cdot
+        \\mathbf{h}`, :math:`\\cos\\omega_t = \\mathbf{u}\\cdot\\mathbf{h}` and the validity mask.'''
+        h = self.m * self.u - self.s
+        h = h / np.linalg.norm(h, axis=-1, keepdims=True)
+        cos_i = np.sum(self.s * h, axis=-1)
+        cos_t = np.sum(self.u * h, axis=-1)
+        valid = (h[..., 2] > 0) & (cos_i > 0) & (self.s[..., 2] > 0) & (self.u[..., 2] > 0)
+        return h, cos_i, cos_t, valid
+
+    def _rotation(self):
+        '''angle chi (rad) from the meridian plane of the looking direction to the plane of incidence (which
+        contains s and u), counterclockwise as seen by the observer'''
+        u, s = self.u, self.s
+        z = np.array([0., 0., 1.])
+        em = z - u[..., 2:3] * u
+        ei = s - np.sum(s * u, axis=-1, keepdims=True) * u
+        nm, ni = np.linalg.norm(em, axis=-1), np.linalg.norm(ei, axis=-1)
+        ok = (nm > 1e-12) & (ni > 1e-12)
+        with np.errstate(invalid='ignore', divide='ignore'):
+            em, ei = em / nm[..., None], ei / ni[..., None]
+            chi = np.arctan2(np.sum(np.cross(em, ei) * (-u), axis=-1), np.sum(em * ei, axis=-1))
+        return np.where(ok, chi, 0.)
+
+    def sunglint(self, ws, wazi=0., stats='cm_iso', shadow=False, nu=7., f_tail=0.05, sigma2_tail=0.12,
+                 sigma2_coef=(3e-3, 5.12e-3), preset=None, mean_slope=(0., 0.), basic=False, slope=False):
+        r'''
+        Transmitted glint, Stokes vector ``[I, Q, U, V]`` in units of :math:`E_\odot\mu_s/\pi` (i.e.
+        :math:`\pi f_t`).
+
+        Parameters
+        ----------
+        ws, wazi, stats, nu, f_tail, sigma2_tail, sigma2_coef, preset
+            Wind speed (m/s), downwind azimuth (deg, from the Sun azimuth) and slope statistics, as in
+            :meth:`coxmunk.coxmunk.sunglint.sunglint`.
+        shadow : bool, optional
+            Smith shadowing/hiding factor :math:`SH = 1/(1 + \Lambda(\theta_s) + \Lambda(\theta_u))` of
+            [RossDion2005]_ (default False: the facet model then conserves the energy only approximately at
+            grazing angles, see the tests).
+        mean_slope : tuple of float, optional
+            Slopes :math:`(\bar z_x, \bar z_y)` of the local mean surface in the Sun frame (x towards the Sun
+            azimuth), e.g. the slope of a swell: the facet slopes are distributed around them (small-tilt
+            approximation, method 4 of the tilted-plane tutorial). Arrays broadcast.
+        basic : bool, optional
+            Divide by :math:`m^2` (basic radiance :math:`L/m^2`, continuous across the interface).
+        slope : bool or str, optional
+            ``True``: return ``[z_up, z_cr, T_11, P]``; ``'check'``: ``[h, cos_i, cos_t, P, SH]``.
+
+        Stokes parameters are referenced to the meridian plane of the looking direction (Q > 0: polarized in
+        the vertical plane containing it), the angle of polarization counted counterclockwise as seen by the
+        observer.
+        '''
+        m = self.m
+        h, cos_i, cos_t, valid = self.facet()
+        ws = np.asarray(ws, dtype=float)
+        wazi = np.radians(np.asarray(wazi, dtype=float))
+        with np.errstate(all='ignore'):
+            zx = -h[..., 0] / h[..., 2] - mean_slope[0]
+            zy = -h[..., 1] / h[..., 2] - mean_slope[1]
+            z_up = np.cos(wazi) * zx + np.sin(wazi) * zy
+            z_cr = -np.sin(wazi) * zx + np.cos(wazi) * zy
+            P, s_up2, s_cr2 = slope_pdf(z_up, z_cr, ws, stats, nu, f_tail, sigma2_tail, sigma2_coef, preset)
+            T11, T21, _ = fresnel_transmission(cos_i, m)
+            mu_s, mu_u, cos_n = self.s[..., 2], self.u[..., 2], h[..., 2]
+            if shadow:
+                L = _reflection(0., 0., 0.).Lambda
+                Ls = L(s_up2, s_cr2, np.cos(wazi) ** 2, self.sza)
+                Lu = L(s_up2, s_cr2, np.cos(self.azi - wazi) ** 2, self.uza)
+                SH = 1. / (1. + Ls + Lu)
+            else:
+                SH = 1.
+            ft = (cos_i * cos_t / (mu_s * mu_u) * m ** 2 * P * SH
+                  / (cos_n ** 4 * (cos_i - m * cos_t) ** 2))
+            if basic:
+                ft = ft / m ** 2
+            I = np.pi * ft * T11
+            pol = np.pi * ft * T21
+            chi = self._rotation()
+            Q, U = pol * np.cos(2 * chi), pol * np.sin(2 * chi)
+        if slope == 'check':
+            return [h, cos_i, cos_t, np.where(valid, P, np.nan), SH]
+        if slope:
+            return [np.where(valid, x, np.nan) for x in (z_up, z_cr, T11, P)]
+        out = [np.where(valid, x, 0.) for x in (I, Q, U, 0. * I)]
+        return [x[()] for x in out]
+
+
+def transmitted_fraction(sza, ws, n_dev=400, n_psi=180, max_dev=None, m=1.334, **kwargs):
+    r'''
+    Fraction of the direct solar flux transmitted through the rough surface, by integration of the transmitted
+    glint over the looking directions, :math:`\int f_t\,\mu_u\,d\Omega_u` (``basic=False``: the
+    :math:`m^2` of the radiance is compensated by the compression of the solid angle). The directions are
+    sampled around the refracted Sun (deviation from it, geometric spacing), which resolves the narrow lobe.
+    ``kwargs`` go to :meth:`underwater_sunglint.sunglint` (slope statistics, ``shadow``).
+    '''
+    t0 = np.radians(refracted_sun(sza, m))
+    max_dev = np.radians(max_dev if max_dev is not None else 60.)
+    edges = np.concatenate([[0.], np.geomspace(1e-5, max_dev, n_dev)])
+    dev = 0.5 * (edges[1:] + edges[:-1])
+    psi = (np.arange(n_psi) + 0.5) * 2 * np.pi / n_psi
+    D, PSI = np.meshgrid(dev, psi, indexing='ij')
+    c = np.array([np.sin(t0), 0., np.cos(t0)])
+    e1 = np.array([np.cos(t0), 0., -np.sin(t0)])
+    e2 = np.array([0., 1., 0.])
+    u = (np.cos(D)[..., None] * c + np.sin(D)[..., None] * (np.cos(PSI)[..., None] * e1
+                                                             + np.sin(PSI)[..., None] * e2))
+    uza = np.degrees(np.arccos(np.clip(u[..., 2], -1, 1)))
+    azi = np.degrees(np.arctan2(u[..., 1], u[..., 0]))
+    up = u[..., 2] > 0
+    I = underwater_sunglint(sza, np.where(up, uza, 0.), azi, m=m).sunglint(ws, **kwargs)[0]
+    dom = (np.cos(edges[:-1]) - np.cos(edges[1:]))[:, None] * (2 * np.pi / n_psi)
+    return float(np.sum(np.where(up, I / np.pi * u[..., 2], 0.) * dom))
+
+
+def transmitted_fraction_slopes(sza, ws, stats='cm_iso', n=801, zmax=None, m=1.334, **kwargs):
+    r'''
+    The same fraction computed in slope space, independently of the transmission function: each facet
+    intercepts the share :math:`(\mathbf{s}\cdot\mathbf{n})/(\mu_s\cos\theta_n)` of the flux per unit
+    horizontal area and transmits :math:`T_{11}`,
+
+    .. math::
+
+        T = \iint P(z_x, z_y)\,\frac{\mathbf{s}\cdot\mathbf{n}}{\mu_s\cos\theta_n}\,T_{11}(\mathbf{s}\cdot
+        \mathbf{n})\,dz_x\,dz_y, \qquad \mathbf{s}\cdot\mathbf{n} > 0.
+
+    No shadowing. A check of :func:`transmitted_fraction` (the Jacobian of the half-vector).
+    '''
+    ws = float(ws)
+    if zmax is None:
+        zmax = 12 * np.sqrt(0.003 + 0.00512 * ws) + 1.
+    z = np.linspace(-zmax, zmax, n)
+    ZX, ZY = np.meshgrid(z, z, indexing='ij')
+    nrm = np.stack([-ZX, -ZY, np.ones_like(ZX)], axis=-1)
+    nrm /= np.linalg.norm(nrm, axis=-1, keepdims=True)
+    s = np.array([np.sin(np.radians(sza)), 0., np.cos(np.radians(sza))])
+    cos_i = nrm @ s
+    P = slope_pdf(ZX, ZY, ws, stats, **kwargs)[0]
+    T11 = fresnel_transmission(np.clip(cos_i, 0, 1), m)[0]
+    w = np.where(cos_i > 0, P * cos_i / (s[2] * nrm[..., 2]) * T11, 0.)
+    return float(w.sum() * (z[1] - z[0]) ** 2)
+
+
+def underwater_glint_disk(sza, uza, azi, ws, wazi=0., n_rings=2, u=0.6, m=1.334, **kwargs):
+    r'''Transmitted glint ``[I, Q, U, V]`` of the limb-darkened solar disk (center at ``sza``), as
+    :func:`coxmunk.sun.glint_disk` for the reflection: each point :math:`j` of the disk at
+    :math:`(\theta_{s,j}, \phi_j)` gives the transmitted glint at the relative azimuths ``azi - phi_j`` and
+    ``wazi - phi_j``, normalized by the irradiance of the disk center and averaged with the limb-darkened
+    weights.'''
+    from .sun import disk_samples, sun_angles
+    off, w = disk_samples(n_rings, u=u)
+    sza_j, phi_j = sun_angles(90. - float(sza), off)
+    ax = lambda a: np.asarray(a, dtype=float)[..., None]  # noqa: E731
+    S = underwater_sunglint(sza_j, ax(uza), ax(azi) - phi_j, m=m).sunglint(ax(ws), ax(wazi) - phi_j, **kwargs)
+    fac = np.where(sza_j < 90., w * np.cos(np.radians(sza_j)) / np.cos(np.radians(float(sza))), 0.)
+    return [np.sum(s_ * fac, axis=-1)[()] for s_ in S]

@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- `coxmunk.transmission`: the sunglint in transmission, seen by an observer under water looking up
+  (`underwater_sunglint`, rough-dielectric microfacet model of Walter et al. 2007 with the slope statistics,
+  presets, wind direction and shadowing of `sunglint`; Fresnel transmission matrix and polarization; solar
+  disk; mean slope of a swell), with the transmitted fraction of the direct sunlight computed over the
+  directions and, as a check, over the slopes.
+- Tutorial `transmission_basics` and research notebook `underwater_sun_glitter` (slope tail, solar disk and
+  the edge of Snell's window, swell, wave focusing).
+
 ## 1.6.0
 
 ### Added
