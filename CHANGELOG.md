@@ -10,6 +10,10 @@
   directions and, as a check, over the slopes.
 - Tutorial `transmission_basics` and research notebook `underwater_sun_glitter` (slope tail, solar disk and
   the edge of Snell's window, swell, wave focusing).
+- Looking down: `transmission.transmitted_upwelling`, the radiance above the rough surface of an upwelling
+  radiance just below it (any angular distribution, with the polarization added by the interface), by the
+  reciprocity of the transmission function; tutorial `transmission_looking_down` (rough against flat-surface
+  factor $(1-\rho)/m^2$, light from beyond the critical angle, anisotropic upwelling radiance, polarization).
 
 ## 1.6.0
 

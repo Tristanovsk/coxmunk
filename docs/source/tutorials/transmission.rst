@@ -1,7 +1,8 @@
 Transmission
 ============
 
-The sunglint seen from below the surface: the sunlight refracted by the wave facets towards an observer under
+The sunglint seen from below the surface, and the water-leaving radiance seen through it: the sunlight refracted
+by the wave facets towards an observer under
 water looking up, with the same facet model and slope statistics as the reflected glint
 (:class:`coxmunk.transmission.underwater_sunglint`).
 
@@ -10,3 +11,4 @@ water looking up, with the same facet model and slope statistics as the reflecte
    :caption: Transmission
 
    transmission_basics
+   transmission_looking_down

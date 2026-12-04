@@ -102,3 +102,23 @@ def test_disk_reduces_to_point_sun():
     a = underwater_glint_disk(40, refracted_sun(40) + 1, 0, 5, n_rings=0)[0]
     b = underwater_sunglint(40, refracted_sun(40) + 1, 0).sunglint(5)[0]
     assert a == pytest.approx(b, rel=1e-12)
+
+
+@pytest.mark.parametrize('vza', [0., 30., 60., 75.])
+def test_looking_down_reciprocity(vza):
+    """isotropic upwelling radiance: L = T(vza) / m^2, T the air-to-water transmittance of a beam from vza"""
+    from coxmunk.transmission import transmitted_upwelling
+    I, Q, U = transmitted_upwelling(vza, 5.)
+    assert I * M ** 2 == pytest.approx(transmitted_fraction(vza, 5.), rel=2e-4)
+    assert abs(U) < 1e-12 and Q >= 0.
+
+
+def test_looking_down_flat_limit_and_polarization():
+    from coxmunk.transmission import transmitted_upwelling
+    for vza in (20., 50.):
+        rl, rr = sunglint(0, 0, 0, m=M)._fresnel_amplitudes(np.radians(vza))
+        I, Q, U = transmitted_upwelling(vza, 0.01)
+        assert I == pytest.approx((1 - 0.5 * (rl ** 2 + rr ** 2)) / M ** 2, rel=2e-3)
+        # flat surface: DoLP of the transmitted light = T21/T11 at the refraction angles
+        T11, T21, _ = fresnel_transmission(np.cos(np.radians(vza)), M)
+        assert Q / I == pytest.approx(T21 / T11, rel=2e-2)

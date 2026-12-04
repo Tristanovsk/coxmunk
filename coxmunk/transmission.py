@@ -320,3 +320,63 @@ def underwater_glint_disk(sza, uza, azi, ws, wazi=0., n_rings=2, u=0.6, m=1.334,
     S = underwater_sunglint(sza_j, ax(uza), ax(azi) - phi_j, m=m).sunglint(ax(ws), ax(wazi) - phi_j, **kwargs)
     fac = np.where(sza_j < 90., w * np.cos(np.radians(sza_j)) / np.cos(np.radians(float(sza))), 0.)
     return [np.sum(s_ * fac, axis=-1)[()] for s_ in S]
+
+
+def transmitted_upwelling(vza, ws, L_u=None, wazi=0., n_dev=300, n_psi=144, max_dev=60., m=1.334, **kwargs):
+    r'''
+    Looking down: radiance above the surface, towards a sensor at the zenith angle ``vza`` (deg), of the
+    upwelling radiance :math:`L_u` just below the rough surface, ``[I, Q, U]`` (Stokes parameters referenced to
+    the meridian plane of the sensor, Q > 0 parallel to it).
+
+    By the reciprocity of the transmission function (:math:`f_t(i\to o)/n_o^2 = f_t(o\to i)/n_i^2`,
+    [Walter2007]_), the transmission from the water direction :math:`\mathbf{u}` (upwards) to the sensor
+    direction :math:`\mathbf{v}` is that of :class:`underwater_sunglint` with the Sun at :math:`\mathbf{v}`,
+    divided by :math:`m^2`:
+
+    .. math::
+
+        L(\mathbf{v}) = \int f_t^{a\to w}(\mathbf{v}\to\mathbf{u})\,\frac{1}{m^2}\,
+        L_u(\mathbf{u})\,\mu_u\,d\Omega_u .
+
+    For an isotropic :math:`L_u = 1`, :math:`I = T(\theta_v)/m^2`, :math:`T` the rough-surface transmittance of
+    a beam from :math:`\theta_v` (:func:`transmitted_fraction`): the rough-surface counterpart of the flat-surface
+    factor :math:`(1 - \rho(\theta_v))/m^2`.
+
+    :param L_u: callable ``L_u(theta_w, phi_w)`` (deg) of the upwelling radiance just below the surface,
+        travelling upwards in the direction of zenith angle ``theta_w`` and azimuth ``phi_w`` counted from the
+        azimuth of the sensor (0: towards the sensor side); None: isotropic, 1.
+    :param wazi: downwind azimuth (deg) counted from the azimuth of the sensor.
+    The other arguments: as :func:`transmitted_fraction` and :meth:`underwater_sunglint.sunglint`.
+    '''
+    t0 = np.radians(refracted_sun(vza, m))
+    max_dev = np.radians(max_dev)
+    edges = np.concatenate([[0.], np.geomspace(1e-5, max_dev, n_dev)])
+    dev = 0.5 * (edges[1:] + edges[:-1])
+    psi = (np.arange(n_psi) + 0.5) * 2 * np.pi / n_psi
+    D, PSI = np.meshgrid(dev, psi, indexing='ij')
+    c = np.array([np.sin(t0), 0., np.cos(t0)])
+    e1 = np.array([np.cos(t0), 0., -np.sin(t0)])
+    e2 = np.array([0., 1., 0.])
+    u = (np.cos(D)[..., None] * c + np.sin(D)[..., None] * (np.cos(PSI)[..., None] * e1
+                                                             + np.sin(PSI)[..., None] * e2))
+    up = u[..., 2] > 1e-9
+    uza = np.degrees(np.arccos(np.clip(u[..., 2], -1, 1)))
+    azi = np.degrees(np.arctan2(u[..., 1], u[..., 0]))
+    g = underwater_sunglint(vza, np.where(up, uza, 0.), azi, m=m)
+    I = g.sunglint(ws, wazi, basic=True, **kwargs)[0]
+    _, cos_i, _, _ = g.facet()
+    T11, T21, _ = fresnel_transmission(np.clip(cos_i, 0, 1), m)
+    pol = np.where(T11 > 0, I * T21 / np.where(T11 > 0, T11, 1.), 0.)
+    # rotation at the sensor: from its meridian plane to the plane of incidence (contains v and u)
+    v = g.s
+    em = np.array([0., 0., 1.]) - v[..., 2:3] * v
+    ei = u - np.sum(u * v, axis=-1, keepdims=True) * v
+    nm, ni = np.linalg.norm(em, axis=-1), np.linalg.norm(ei, axis=-1)
+    with np.errstate(invalid='ignore', divide='ignore'):
+        chi = np.arctan2(np.sum(np.cross(em / nm[..., None], ei / ni[..., None]) * v, axis=-1),
+                         np.sum(em / nm[..., None] * ei / ni[..., None], axis=-1))
+    chi = np.where((nm > 1e-12) & (ni > 1e-12), chi, 0.)
+    Lu = 1. if L_u is None else L_u(uza, azi)
+    w = np.where(up, Lu * u[..., 2] / np.pi, 0.) * \
+        ((np.cos(edges[:-1]) - np.cos(edges[1:]))[:, None] * (2 * np.pi / n_psi))
+    return [float(np.sum(I * w)), float(np.sum(pol * np.cos(2 * chi) * w)), float(np.sum(pol * np.sin(2 * chi) * w))]
