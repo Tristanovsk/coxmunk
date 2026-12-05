@@ -21,3 +21,4 @@ the sea, and other open questions.
    underwater_sun_glitter
    wave_focusing
    wave_focusing_2d
+   wave_focusing_water
