@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Water attenuation in the wave focusing: `transmission.refracted_irradiance_2d` takes `absorption`,
+  `scattering`, `bb_ratio` and `theta0` (absorption and backscattering along each ray, small-angle forward
+  scattering as a modulation transfer function); `transmission.water_mtf` (MTF of the water with the phase
+  function of Wells 1973); research notebook `wave_focusing_water` (flicker against depth in clear, coastal and
+  turbid waters).
+
+### Changed
+- `refracted_irradiance_2d(..., ray_noise=True)` returns the noise variance for each depth (an array).
+
 ## 1.8.0
 
 ### Added
