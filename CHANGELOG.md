@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.8.0
 
 ### Added
 - Wave focusing on a 2-D sea: `transmission.refracted_irradiance_2d` (ray tracing under a surface
