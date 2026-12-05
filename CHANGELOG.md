@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.7.0
 
 ### Added
 - `coxmunk.transmission`: the sunglint in transmission, seen by an observer under water looking up
