@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.8.0
+
+### Added
+- Wave focusing on a 2-D sea: `transmission.refracted_irradiance_2d` (ray tracing under a surface
+  $\eta(x, y)$, any Sun azimuth, with an estimate of the ray-counting noise) and `transmission.ShortWaveSea`
+  (random short-crested sea with the Cox-Munk slope variances along and across the wind, evolving in time,
+  Fourier interpolation onto finer ray grids); research notebook `wave_focusing_2d` (point caustics, flicker
+  against depth and detector size compared with the 1-D sea, bright flashes, size of the caustic cells,
+  flicker spectrum).
+
 ## 1.7.0
 
 ### Added

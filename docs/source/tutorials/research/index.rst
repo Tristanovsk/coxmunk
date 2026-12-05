@@ -20,3 +20,4 @@ the sea, and other open questions.
    heavy_tailed_slopes
    underwater_sun_glitter
    wave_focusing
+   wave_focusing_2d
