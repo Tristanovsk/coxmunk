@@ -1,5 +1,41 @@
 # Changelog
 
+## 1.7.0
+
+### Added
+- `coxmunk.transmission`: the sunglint in transmission, seen by an observer under water looking up
+  (`underwater_sunglint`, rough-dielectric microfacet model of Walter et al. 2007 with the slope statistics,
+  presets, wind direction and shadowing of `sunglint`; Fresnel transmission matrix and polarization; solar
+  disk; mean slope of a swell), with the transmitted fraction of the direct sunlight computed over the
+  directions and, as a check, over the slopes.
+- Tutorial `transmission_basics` and research notebook `underwater_sun_glitter` (slope tail, solar disk and
+  the edge of Snell's window, swell, wave focusing).
+- Looking down: `transmission.transmitted_upwelling`, the radiance above the rough surface of an upwelling
+  radiance just below it (any angular distribution, with the polarization added by the interface), by the
+  reciprocity of the transmission function; tutorial `transmission_looking_down` (rough against flat-surface
+  factor $(1-\rho)/m^2$, light from beyond the critical angle, anisotropic upwelling radiance, polarization).
+- Wave focusing: `transmission.refracted_irradiance_1d`, the irradiance under a 1-D wavy surface by ray
+  tracing (caustics); research notebook `wave_focusing` (focal depth of a wave, flicker against depth, detector
+  size and solar disk, flicker spectrum).
+
+## 1.6.0
+
+### Added
+- Named slope-statistics presets, `sunglint(...).sunglint(preset=...)` and `coxmunk.slopes.PRESETS`:
+  `'s2_aeronet_2026'` is the heavy-tailed mixture fitted on Sentinel-2 matchups (core MSS
+  0.003 + 0.0035 U, 10% of wide slopes of MSS 0.08). The defaults are unchanged.
+- `wind.glint_whitecap` and `wind.retrieve_wind_speed` accept every statistics of `sunglint`, with
+  their parameters (`nu`, `f_tail`, `sigma2_tail`, `sigma2_coef`, `preset`) and the statistics
+  objects of `coxmunk.slopes`.
+
+### Changed
+- The wind forward model (`glint_whitecap`) and `glint_directions` compute all the viewing
+  directions in one vectorized call: a retrieval over 14 directions is about 3 times faster, with
+  the same result.
+- GitHub workflows: actions updated to their Node.js 24 versions (`checkout@v7`,
+  `setup-python@v7`, `upload-artifact@v7`, `download-artifact@v8`).
+- `heavy_tailed_slopes` tutorial: the retuned mixture is the `'s2_aeronet_2026'` preset.
+
 ## 1.5.0
 
 The functions written in the tutorials are now in the package, and the tutorials call them.

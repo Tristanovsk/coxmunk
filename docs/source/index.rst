@@ -28,6 +28,7 @@ coxmunk documentation
 
    tutorials/basics
    tutorials/applications
+   tutorials/transmission
    tutorials/research/index
 
 .. toctree::

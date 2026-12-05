@@ -271,7 +271,7 @@ class sunglint:
                 np.where(flat, azi, azi_l)[()], np.where(flat, 0., psi)[()])
 
     def sunglint(self, ws, wazi=0, stats='cm_dir', shadow=True, slope=False, nu=7., f_tail=0.05,
-                 sigma2_tail=0.12, sigma2_coef=(3e-3, 512e-5), wind_ref='local'):
+                 sigma2_tail=0.12, sigma2_coef=(3e-3, 512e-5), wind_ref='local', preset=None):
         r'''
         Compute the Stokes vector of the sunglint for a given wind.
 
@@ -477,6 +477,11 @@ class sunglint:
             and counted from the local Sun azimuth there. Both are the same for a
             horizontal surface.
 
+        preset : str, optional
+            Named set of statistics and parameters of :data:`coxmunk.slopes.PRESETS`, which replaces
+            ``stats``, ``nu``, ``f_tail``, ``sigma2_tail`` and ``sigma2_coef``; e.g.
+            ``preset='s2_aeronet_2026'``, the heavy-tailed mixture fitted on Sentinel-2 matchups.
+
         All the arguments that are numbers (``ws``, ``wazi`` and the angles given
         to the class) can be arrays: they broadcast together, and each output is
         then an array of the broadcast shape.
@@ -492,6 +497,14 @@ class sunglint:
               the first column of the rotated Fresnel matrix, the slope
               probability density, the facet tilt cosine and the shadowing factor.
         '''
+        if preset is not None:
+            from .slopes import PRESETS
+            if preset not in PRESETS:
+                raise ValueError(f'unknown preset {preset!r}, available: {sorted(PRESETS)}')
+            p = PRESETS[preset]
+            stats = p['stats']
+            nu, f_tail = p.get('nu', nu), p.get('f_tail', f_tail)
+            sigma2_tail, sigma2_coef = p.get('sigma2_tail', sigma2_tail), p.get('sigma2_coef', sigma2_coef)
         custom = not isinstance(stats, str)
         if custom and not (hasattr(stats, 'pdf') and hasattr(stats, 'variances')):
             raise ValueError('stats must be a name or a slope statistics object with pdf() and variances() '
