@@ -431,3 +431,151 @@ def refracted_irradiance_1d(x, eta, sza, depths, m=1.334, nbins=None, slope=None
         xl = (xl - edges[0]) % L + edges[0]
         E[j] = np.histogram(xl, bins=edges, weights=w)[0] * dx / (L / nbins)
     return 0.5 * (edges[1:] + edges[:-1]), E
+
+
+def refracted_irradiance_2d(eta, dx, sza, depths, saa=0., m=1.334, nbins=None, slope_x=None, slope_y=None,
+                            ray_noise=False):
+    r'''
+    Wave focusing on a 2-D sea: downward irradiance under a periodic surface :math:`\eta(x, y)`, by ray tracing
+    (vector Snell's law on the local surface, Fresnel transmittance), the 2-D counterpart of
+    :func:`refracted_irradiance_1d`.
+
+    Each surface cell of area :math:`dx^2` intercepts the flux :math:`E_\odot\cos\omega\,
+    \sqrt{1+\eta_x^2+\eta_y^2}\,dx^2` and transmits :math:`T_{11}(\omega)` of it along the refracted ray
+    :math:`\mathbf{t}`, which crosses the depth :math:`D` at :math:`(x, y) + (\eta + D)\,(t_x, t_y)/|t_z|`.
+    The rays are binned at each depth (periodically); the irradiance is normalized by
+    :math:`E_\odot\cos\theta_s`, so that its mean is the transmitted fraction (no attenuation by the water,
+    shadowing of a facet by a crest ignored). The ray density must be much finer than the bins: use a grid
+    finer than the shortest wave (e.g. 1 mm for 1 cm bins).
+
+    :param eta: surface elevation (m) on a square periodic grid, of shape ``(n, n)``, indexed ``[y, x]``.
+    :param dx: grid spacing (m).
+    :param sza: solar zenith angle (deg).
+    :param depths: depths below the mean level (m).
+    :param saa: solar azimuth (deg) counted from +x towards +y: the Sun is towards
+        :math:`(\cos\phi_s, \sin\phi_s)` and its light travels the opposite way.
+    :param nbins: number of bins along each axis (default ``n // 8``).
+    :param slope_x, slope_y: :math:`\partial\eta/\partial x`, :math:`\partial\eta/\partial y` if known
+        (default: spectral derivatives of ``eta``).
+    :param ray_noise: also return the variance of the binned irradiance due to the finite number of rays, if they
+        landed at random (the limit at depth, where the rays from neighbouring cells have crossed):
+        :math:`\sum_i w_i^2\,(dx/\Delta)^4 / N_{bins}`, :math:`w_i` the ray weights and :math:`\Delta` the bin
+        size. Subtract it from the variance of the irradiance to remove the counting noise.
+    :return: ``(xc, E)``: the bin centres along each axis (m, from 0) and the irradiance, of shape
+        ``(len(depths), nbins, nbins)``, indexed ``[depth, y, x]`` (and the noise variance with
+        ``ray_noise=True``).
+    '''
+    eta = np.asarray(eta, dtype=float)
+    n = eta.shape[0]
+    L = n * dx
+    if slope_x is None or slope_y is None:
+        k = 2 * np.pi * np.fft.fftfreq(n, dx)
+        f = np.fft.fft2(eta)
+        slope_x = np.real(np.fft.ifft2(1j * k[None, :] * f))
+        slope_y = np.real(np.fft.ifft2(1j * k[:, None] * f))
+    nbins = nbins or n // 8
+    th, ph = np.radians(sza), np.radians(saa)
+    d = np.array([-np.sin(th) * np.cos(ph), -np.sin(th) * np.sin(ph), -np.cos(th)])
+    norm = np.sqrt(1 + slope_x ** 2 + slope_y ** 2)
+    nx, ny, nz = -slope_x / norm, -slope_y / norm, 1. / norm
+    cos_i = -(d[0] * nx + d[1] * ny + d[2] * nz)
+    lit = cos_i > 0
+    cos_i = np.clip(cos_i, 0, 1)
+    cos_t = np.sqrt(1 - (1 - cos_i ** 2) / m ** 2)
+    a = cos_i / m - cos_t
+    tz = np.abs(d[2] / m + a * nz)
+    sx = (d[0] / m + a * nx) / tz
+    sy = (d[1] / m + a * ny) / tz
+    w = (np.where(lit, cos_i * norm / np.cos(th) * fresnel_transmission(cos_i, m)[0], 0.)).ravel()
+    del nx, ny, nz, cos_i, cos_t, a, tz, lit, norm
+    xg = (np.arange(n) * dx)[None, :]
+    yg = (np.arange(n) * dx)[:, None]
+    db = L / nbins
+    off = dx / 2                                   # bins aligned with the cells: exact for a flat surface
+    depths = np.atleast_1d(depths)
+    E = np.empty((len(depths), nbins, nbins))
+    for j, D in enumerate(depths):
+        h = eta + D
+        ix = (np.floor(((xg + h * sx + off) % L) / db).astype(np.int64) % nbins).ravel()
+        iy = (np.floor(((yg + h * sy + off) % L) / db).astype(np.int64) % nbins).ravel()
+        E[j] = np.bincount(iy * nbins + ix, weights=w, minlength=nbins * nbins).reshape(nbins, nbins)
+    E *= dx * dx / (db * db)
+    xc = (np.arange(nbins) + 0.5) * db - off
+    if ray_noise:
+        return xc, E, np.sum(w ** 2) * (dx * dx / (db * db)) ** 2 / nbins ** 2
+    return xc, E
+
+
+
+class ShortWaveSea:
+    r'''
+    A random 2-D sea of short waves on a periodic square of side ``L`` (m), for the wave-focusing studies of
+    :func:`refracted_irradiance_2d`.
+
+    Saturation range (equal slope variance per octave, wavenumber spectrum :math:`F(k, \theta) \propto
+    k^{-4} D(\theta)`) between the wavelengths ``lmin`` and ``lmax``, with the directional spreading
+    :math:`D \propto \cos^{2s}((\theta - \theta_w)/2)` of waves travelling downwind. The spreading exponent
+    :math:`s` and the level are set so that the slope variances along and across the wind are those of Cox and
+    Munk, :math:`\sigma_u^2 = 3.16\times10^{-3}\,U` and :math:`\sigma_c^2 = 0.003 + 1.92\times10^{-3}\,U`
+    (their ratio clipped to 1, isotropic, at low wind; a single realization scatters by a few percent around
+    them). Random phases; the surface evolves with the dispersion relation of gravity-capillary waves,
+    :math:`\omega^2 = g k + (\sigma/\rho) k^3`.
+
+    :param L: side of the square (m); ``lmax`` must be at most ``L``.
+    :param n: number of grid points along each axis.
+    :param ws: wind speed (m/s).
+    :param lmin, lmax: shortest and longest wavelengths (m).
+    :param wazi: azimuth the wind blows to (deg), from +x towards +y.
+    :param seed: random seed of the phases.
+
+    Attributes: ``x`` (the grid along each axis), ``dx``, ``s2_up``, ``s2_cr`` (target slope variances) and
+    ``s`` (spreading exponent).
+    '''
+
+    def __init__(self, L, n, ws, lmin=0.01, lmax=1., wazi=0., seed=0):
+        self.L, self.n, self.dx = L, n, L / n
+        self.x = np.arange(n) * self.dx
+        k1 = 2 * np.pi * np.fft.fftfreq(n, self.dx)
+        self.kx, self.ky = k1[None, :], k1[:, None]
+        K = np.hypot(self.kx, self.ky)
+        band = (K >= 2 * np.pi / lmax) & (K <= 2 * np.pi / lmin)
+        TH = np.arctan2(self.ky, self.kx) - np.radians(wazi)
+        self.s2_up, self.s2_cr = 3.16e-3 * ws, 3e-3 + 1.92e-3 * ws
+        ratio = max(self.s2_up / self.s2_cr, 1.)
+        th = np.linspace(-np.pi, np.pi, 3601)
+
+        def r_of(s):      # ratio of the slope variances along and across the wind for cos^2s(theta/2)
+            D = np.cos(th / 2) ** (2 * s)
+            return np.sum(D * np.cos(th) ** 2) / np.sum(D * np.sin(th) ** 2)
+        lo, hi = 0., 200.
+        for _ in range(60):
+            mid = 0.5 * (lo + hi)
+            lo, hi = (mid, hi) if r_of(mid) < ratio else (lo, mid)
+        self.s = 0.5 * (lo + hi)
+        F = np.zeros(K.shape)
+        F[band] = K[band] ** -4 * np.abs(np.cos(TH[band] / 2)) ** (2 * self.s)
+        dk = k1[1] - k1[0]
+        F *= (self.s2_up + self.s2_cr) / (np.sum(K ** 2 * F) * dk * dk)
+        phase = np.random.default_rng(seed).uniform(0, 2 * np.pi, K.shape)
+        self._c0 = np.sqrt(2 * F * dk * dk) * np.exp(1j * phase) * n * n
+        self._omega = np.sqrt(9.81 * K + 7.3e-5 * K ** 3)
+
+    def fields(self, t=0., n_out=None):
+        """
+        elevation, slope along x and slope along y (m, indexed ``[y, x]``) at the time ``t`` (s), on the grid of
+        ``n_out`` points along each axis (default ``n``; a finer grid, by Fourier interpolation, gives more rays
+        to :func:`refracted_irradiance_2d` for the same sea)
+        """
+        n, N = self.n, n_out or self.n
+        c = self._c0 * np.exp(-1j * self._omega * t)
+        kx, ky = self.kx, self.ky
+        if N != n:
+            if N < n or n % 2:
+                raise ValueError('n_out must be at least n, and n even')
+            idx = np.r_[0:n // 2, N - n // 2:N]             # fftfreq ordering in the larger grid
+            cc = np.zeros((N, N), complex)
+            cc[np.ix_(idx, idx)] = c * (N / n) ** 2
+            c = cc
+            k1 = 2 * np.pi * np.fft.fftfreq(N, self.L / N)
+            kx, ky = k1[None, :], k1[:, None]
+        return (np.real(np.fft.ifft2(c)), np.real(np.fft.ifft2(1j * kx * c)), np.real(np.fft.ifft2(1j * ky * c)))

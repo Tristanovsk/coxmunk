@@ -142,3 +142,39 @@ def test_wave_focusing_energy_and_focal_depth():
     D = np.linspace(0.3 * f, 2 * f, 200)
     _, E = refracted_irradiance_1d(x, a * np.cos(k * x), 0., D, nbins=1024)
     assert D[np.argmax(E.max(axis=1))] == pytest.approx(f, rel=0.1)
+
+
+def test_wave_focusing_2d():
+    from coxmunk.transmission import refracted_irradiance_1d, refracted_irradiance_2d, ShortWaveSea
+    # flat surface: uniform, the flat transmittance, for any sun azimuth
+    _, E = refracted_irradiance_2d(np.zeros((64, 64)), 0.01, 30., [1.], saa=37.)
+    T = fresnel_transmission(np.cos(np.radians(30.)), M)[0]
+    np.testing.assert_allclose(E, T, rtol=1e-12)
+    # a long-crested wave traced in 2-D is the 1-D result
+    lam, a = 0.2, 0.002
+    k = 2 * np.pi / lam
+    n = 256
+    dx = 4 * lam / n
+    x = np.arange(n) * dx
+    _, E2 = refracted_irradiance_2d(np.tile(a * np.cos(k * x), (n, 1)), dx, 40., [0.5, 1.2], nbins=64)
+    _, E1 = refracted_irradiance_1d(x, a * np.cos(k * x), 40., [0.5, 1.2], nbins=64)
+    np.testing.assert_allclose(E2.mean(axis=1), E1, atol=1e-12)
+    # crossed sinusoids focus at the thin-lens depth
+    n = 512
+    dx = 4 * lam / n
+    x = np.arange(n) * dx
+    f = M / ((M - 1) * a * k * k)
+    D = np.linspace(0.5 * f, 1.6 * f, 23)
+    _, E = refracted_irradiance_2d(a * np.cos(k * x)[None, :] + a * np.cos(k * x)[:, None], dx, 0., D, nbins=128)
+    assert D[np.argmax(E.max(axis=(1, 2)))] == pytest.approx(f, rel=0.1)
+    # random sea: Cox-Munk slope variances, energy conserved with depth, Fourier interpolation exact
+    sea = ShortWaveSea(1., 256, 8., seed=3)
+    eta, sx, sy = sea.fields()
+    assert sx.var() == pytest.approx(sea.s2_up, rel=0.15)
+    assert sy.var() == pytest.approx(sea.s2_cr, rel=0.15)
+    eta2, _, _ = sea.fields(n_out=512)
+    np.testing.assert_allclose(eta2[::2, ::2], eta, atol=1e-12)
+    _, E, nv = refracted_irradiance_2d(eta, sea.dx, 30., [0.1, 2.], slope_x=sx, slope_y=sy, nbins=32,
+                                       ray_noise=True)
+    np.testing.assert_allclose(E[0].mean(), E[1].mean(), rtol=1e-12)
+    assert 0 < nv < E[1].var()
