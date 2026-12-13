@@ -5,7 +5,7 @@ Refractive index of sea water from the UV to the SWIR (300--2500 nm).
 The glint, through the Fresnel reflectance, depends on the refractive index :math:`m` of the water.
 :class:`coxmunk.coxmunk.sunglint` takes ``m = 1.334`` by default, the value in the visible; in the SWIR
 the index decreases, down to 1.300 at 2190 nm (Sentinel-2 B12), where the Fresnel reflectance at
-normal incidence is 17 % lower than with 1.334. :func:`refractive_index` gives the index at any
+normal incidence is 17 % lower than with 1.334. :func:`~coxmunk.water.refractive_index` gives the index at any
 wavelength, to pass as ``m``:
 
 >>> from coxmunk import sunglint

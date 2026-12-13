@@ -3,17 +3,19 @@ r'''
 Uncertainty of the sunglint and quality flags, for the glint added to simulated or measured reflectances.
 
 The glint of a scene is known only as well as the wave slope statistics and the wind. Its uncertainty is
-taken as the half range of the glint of a set of plausible statistics (:data:`GLINT_ENSEMBLE`) at the wind
-:math:`U` and at :math:`U \pm \delta U` (:data:`WIND_UNC`):
+taken as the half range of the glint of a set of plausible statistics
+(:data:`~coxmunk.uncertainty.GLINT_ENSEMBLE`) at the wind :math:`U` and at :math:`U \pm \delta U`
+(:data:`~coxmunk.uncertainty.WIND_UNC`):
 
 .. math::
 
     \delta R_g = \frac{1}{2}\left[\max_{s,\,u} R_g(s, u) - \min_{s,\,u} R_g(s, u)\right],
     \qquad s \in \text{ensemble},\; u \in \{U - \delta U, U, U + \delta U\}
 
-The flags (:func:`glint_flags`) mark the level of the glint relative to the total reflectance, and the
-geometries near the specular direction, where the model is the least reliable. :func:`flag_attrs` and
-:func:`uncertain_attrs` give the CF attributes of the flags for netCDF outputs.
+The flags (:func:`~coxmunk.uncertainty.glint_flags`) mark the level of the glint relative to the total
+reflectance, and the geometries near the specular direction, where the model is the least reliable.
+:func:`~coxmunk.uncertainty.flag_attrs` and :func:`~coxmunk.uncertainty.uncertain_attrs` give the CF
+attributes of the flags for netCDF outputs.
 
 These functions come from the radcalnet_oc package, where they flag the TOA simulations of the
 RadCalNet ocean sites distributed for Cal/Val [Harmel2026]_.
@@ -85,8 +87,8 @@ def glint_uncertainty(sza, vza, azi, ws, ensemble=GLINT_ENSEMBLE, wind_unc=WIND_
     :param ws: wind speed (m s-1)
     :param ensemble: plausible slope statistics: keyword arguments of
         :meth:`~coxmunk.coxmunk.sunglint.sunglint` (``stats``, ``preset``, ``nu``...), as dicts or as
-        ``(stats, kwargs)`` pairs (default :data:`GLINT_ENSEMBLE`)
-    :param wind_unc: uncertainty of the wind speed (m s-1, default :data:`WIND_UNC`)
+        ``(stats, kwargs)`` pairs (default :data:`~coxmunk.uncertainty.GLINT_ENSEMBLE`)
+    :param wind_unc: uncertainty of the wind speed (m s-1, default :data:`~coxmunk.uncertainty.WIND_UNC`)
     :param m: refractive index of the water (see :func:`coxmunk.water.refractive_index`)
     :param kwargs: other arguments of :meth:`~coxmunk.coxmunk.sunglint.sunglint` common to all the members
         (``wazi``, ``shadow``...); a member's own value wins
@@ -107,12 +109,14 @@ def glint_uncertainty(sza, vza, azi, ws, ensemble=GLINT_ENSEMBLE, wind_unc=WIND_
 
 def glint_flags(fraction, angle, levels=GLINT_LEVELS, angle_min=GLINT_ANGLE_MIN):
     '''
-    Sunglint bitmask (:data:`GLINT_FLAGS`).
+    Sunglint bitmask (:data:`~coxmunk.uncertainty.GLINT_FLAGS`).
 
     :param fraction: glint divided by the total reflectance (with the glint), e.g. at a reference wavelength
     :param angle: glint angle (deg, :func:`coxmunk.geometry.glint_angle`)
-    :param levels: fractions of the levels low, moderate and high (default :data:`GLINT_LEVELS`)
-    :param angle_min: glint angle below which the near-specular bit is set (default :data:`GLINT_ANGLE_MIN`)
+    :param levels: fractions of the levels low, moderate and high
+        (default :data:`~coxmunk.uncertainty.GLINT_LEVELS`)
+    :param angle_min: glint angle below which the near-specular bit is set
+        (default :data:`~coxmunk.uncertainty.GLINT_ANGLE_MIN`)
     :return: flags (uint8), shape of the broadcast inputs
     '''
     fraction, angle = np.broadcast_arrays(np.asarray(fraction, float), np.asarray(angle, float))
@@ -131,7 +135,8 @@ def glint_uncertain(unc, total, threshold=GLINT_UNC_THRESHOLD):
 
 
 def flag_attrs(levels=GLINT_LEVELS, angle_min=GLINT_ANGLE_MIN, wl_ref=865.):
-    '''CF attributes of the sunglint flags (:func:`glint_flags`), for the fraction taken at ``wl_ref`` (nm).'''
+    '''CF attributes of the sunglint flags (:func:`~coxmunk.uncertainty.glint_flags`), for the fraction taken at
+    ``wl_ref`` (nm).'''
     return {'flag_masks': np.array(list(GLINT_FLAGS.values()), dtype=np.uint8),
             'flag_meanings': ' '.join(GLINT_FLAGS),
             'description': f'sunglint flags: glint >= {levels[0]:g}, {levels[1]:g}, {levels[2]:g} of the total '
@@ -140,7 +145,7 @@ def flag_attrs(levels=GLINT_LEVELS, angle_min=GLINT_ANGLE_MIN, wl_ref=865.):
 
 
 def uncertain_attrs(threshold=GLINT_UNC_THRESHOLD, wind_unc=WIND_UNC, ensemble=GLINT_ENSEMBLE):
-    '''CF attributes of the spectral flag of the glint uncertainty (:func:`glint_uncertain`).'''
+    '''CF attributes of the spectral flag of the glint uncertainty (:func:`~coxmunk.uncertainty.glint_uncertain`).'''
     return {'flag_values': np.array([0, 1], dtype=np.uint8), 'flag_meanings': 'glint_ok glint_uncertain',
             'description': f'1 where the uncertainty of the glint (half range of the slope statistics '
                            f'{ensemble_names(ensemble)} at the wind +/- {wind_unc:g} m s-1) exceeds '
