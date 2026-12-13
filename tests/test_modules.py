@@ -145,6 +145,21 @@ def test_atmosphere_and_scene():
     assert sentinel2.dn_to_reflectance(dn).mean() == pytest.approx(rho.mean(), abs=5 * sig.mean())
 
 
+def test_sentinel2_band_index():
+    from coxmunk.water import refractive_index
+    assert sentinel2.band_index('B12') == pytest.approx(refractive_index(2202))
+    assert sentinel2.band_index('B12') < sentinel2.band_index('B08') < sentinel2.band_index('B02')
+    bands = {b: dict(v, m=1.334) for b, v in sentinel2.BANDS.items()}
+    assert sentinel2.band_index('B12', bands) == 1.334
+    # the B12 glint and Fresnel-reflected path follow the band index: lower than with m = 1.334
+    atm, atm0 = sentinel2.Atmosphere(22., 110.), sentinel2.Atmosphere(22., 110., bands=bands)
+    assert atm.components('B12', 5., 280.)['rho_path'] < atm0.components('B12', 5., 280.)['rho_path']
+    X, dx = np.full((4, 4), 1e3), 10.
+    g = sentinel2.Scene(None, X, dx, 22., 110., 5., 45., atm).glint('B12')
+    g0 = sentinel2.Scene(None, X, dx, 22., 110., 5., 45., atm0, bands=bands).glint('B12')
+    assert np.all(g < 0.9 * g0)
+
+
 def test_cross_spectrum_direction():
     # a plane wave moving toward 90 deg (East), seen twice dt apart
     n, res, k = 128, 10., 2 * np.pi / 200.

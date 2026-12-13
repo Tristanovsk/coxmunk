@@ -41,5 +41,8 @@ coxmunk = "coxmunk:_cli"
 [tool.setuptools]
 packages = ["coxmunk"]
 
+[tool.setuptools.package-data]
+coxmunk = ["data/*.txt"]
+
 [tool.setuptools.dynamic]
 version = { attr = "coxmunk.__version__" }

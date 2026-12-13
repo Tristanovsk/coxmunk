@@ -8,8 +8,22 @@
   scattering as a modulation transfer function); `transmission.water_mtf` (MTF of the water with the phase
   function of Wells 1973); research notebook `wave_focusing_water` (flicker against depth in clear, coastal and
   turbid waters).
+- `coxmunk.uncertainty`, moved from radcalnet_oc: `glint_uncertainty` (half range of the glint of a set of plausible
+  slope statistics, `GLINT_ENSEMBLE`, at the wind and at the wind ± `WIND_UNC`; vectorized over the geometries and
+  the wind), `glint_flags` (bitmask `GLINT_FLAGS`: cumulative glint levels relative to the total reflectance, near-
+  specular geometry), `glint_uncertain` (bands whose glint uncertainty exceeds 5 % of the total reflectance), and the
+  CF attributes of the flags (`flag_attrs`, `uncertain_attrs`); `ensemble_names`. radcalnet_oc uses them.
+- `coxmunk.water.refractive_index`: refractive index of sea water from 300 to 2500 nm, with the temperature and the
+  salinity (composite of Harmel et al. 2018: Quan and Fry 1995, Kedenburg et al. 2012, Max and Chapados 2009, as
+  in mie_perso), to pass as `m` to `sunglint` in the SWIR (1.300 at 2190 nm: Fresnel reflectance 17 % lower than
+  with the default 1.334). The Max and Chapados table is shipped in `coxmunk/data`.
 
 ### Changed
+- `coxmunk.sentinel2`: the glint (`Scene.glint`, `Scene.simulate_band`) and the Fresnel-reflected paths of
+  `Atmosphere` use the refractive index of the water in each band (`sentinel2.band_index`, from
+  `water.refractive_index`: 1.343 in B02 to 1.299 in B12) instead of 1.334: the B12 glint is about 17 % lower,
+  B02 about 5 % higher. Give `m` in the band constants to set the index of a band (`m=1.334` for the former
+  results).
 - `refracted_irradiance_2d(..., ray_noise=True)` returns the noise variance for each depth (an array).
 
 ## 1.8.0
