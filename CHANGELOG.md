@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.9.0
 
 ### Added
 - Water attenuation in the wave focusing: `transmission.refracted_irradiance_2d` takes `absorption`,
