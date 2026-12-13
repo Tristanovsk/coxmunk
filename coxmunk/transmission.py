@@ -433,20 +433,67 @@ def refracted_irradiance_1d(x, eta, sza, depths, m=1.334, nbins=None, slope=None
     return 0.5 * (edges[1:] + edges[:-1]), E
 
 
+def water_mtf(kx, ky, path, scattering, theta0=0.05, cos_t=1., saa=0.):
+    r'''
+    Modulation transfer function of the water for the irradiance pattern carried by a beam, in the small-angle
+    approximation of the scattering, with the phase function of Wells (1973),
+
+    .. math::
+
+        \tilde\beta(\boldsymbol\theta) = \frac{b_f}{2\pi}\,\frac{\theta_0}{(\theta_0^2 + \theta^2)^{3/2}},
+        \qquad \int \tilde\beta\, d^2\theta = b_f ,
+
+    whose 2-D Fourier transform is :math:`b_f\,e^{-\theta_0 s}`. A ray scattered at the distance :math:`z`
+    along the path is displaced at the end of the path, of length :math:`r`, by :math:`(r - z)\,\theta`, so a
+    pattern of spatial frequency :math:`\kappa` is multiplied by
+
+    .. math::
+
+        M(\kappa) = \exp\left(-b_f \int_0^r \left[1 - e^{-\theta_0 \kappa (r - z)}\right] dz\right)
+                  = \exp\left(-b_f \left[r - \frac{1 - e^{-\theta_0 \kappa r}}{\theta_0 \kappa}\right]\right).
+
+    :math:`M(0) = 1`: the forward-scattered light stays in the beam, only blurred; at high frequencies
+    :math:`M \to e^{-b_f r}`, the unscattered fraction. On a horizontal plane under a beam refracted at
+    :math:`\theta_t`, the displacements in the plane of incidence are stretched by :math:`1/\cos\theta_t`.
+
+    :param kx, ky: spatial frequencies (rad/m) along x and y (broadcast).
+    :param path: length of the path in the water (m).
+    :param scattering: forward-scattering coefficient :math:`b_f` (1/m).
+    :param theta0: angular width of the phase function (rad): half of the scattering within
+        :math:`\sqrt{3}\,\theta_0` (5° for the default 0.05).
+    :param cos_t: cosine of the zenith angle of the beam in the water.
+    :param saa: azimuth of the plane of incidence (deg), from +x towards +y.
+    '''
+    ph = np.radians(saa)
+    k_par = (kx * np.cos(ph) + ky * np.sin(ph)) / cos_t
+    k_perp = -kx * np.sin(ph) + ky * np.cos(ph)
+    u = theta0 * np.hypot(k_par, k_perp) * path
+    with np.errstate(invalid='ignore', divide='ignore'):
+        g = np.where(u > 1e-8, 1 - (1 - np.exp(-u)) / np.where(u > 1e-8, u, 1.), u / 2)   # 1 - (1-e^-u)/u
+    return np.exp(-scattering * path * g)
+
+
 def refracted_irradiance_2d(eta, dx, sza, depths, saa=0., m=1.334, nbins=None, slope_x=None, slope_y=None,
-                            ray_noise=False):
+                            ray_noise=False, absorption=0., scattering=0., bb_ratio=0.0183, theta0=0.05):
     r'''
     Wave focusing on a 2-D sea: downward irradiance under a periodic surface :math:`\eta(x, y)`, by ray tracing
     (vector Snell's law on the local surface, Fresnel transmittance), the 2-D counterpart of
-    :func:`refracted_irradiance_1d`.
+    :func:`refracted_irradiance_1d`, optionally attenuated by the water.
 
     Each surface cell of area :math:`dx^2` intercepts the flux :math:`E_\odot\cos\omega\,
     \sqrt{1+\eta_x^2+\eta_y^2}\,dx^2` and transmits :math:`T_{11}(\omega)` of it along the refracted ray
     :math:`\mathbf{t}`, which crosses the depth :math:`D` at :math:`(x, y) + (\eta + D)\,(t_x, t_y)/|t_z|`.
     The rays are binned at each depth (periodically); the irradiance is normalized by
-    :math:`E_\odot\cos\theta_s`, so that its mean is the transmitted fraction (no attenuation by the water,
-    shadowing of a facet by a crest ignored). The ray density must be much finer than the bins: use a grid
-    finer than the shortest wave (e.g. 1 mm for 1 cm bins).
+    :math:`E_\odot\cos\theta_s`, so that without attenuation its mean is the transmitted fraction (shadowing of a
+    facet by a crest ignored). The ray density must be much finer than the bins: use a grid finer than the
+    shortest wave (e.g. 1 mm for 1 cm bins).
+
+    **Water attenuation** (small-angle approximation): each ray loses
+    :math:`e^{-(a + b_b)\,\ell}` along its own path :math:`\ell = (\eta + D)/|t_z|` (absorption and
+    backscattering, :math:`b_b` = ``bb_ratio`` :math:`\times\,b`); the forward scattering
+    :math:`b_f = b - b_b` does not remove light from the beam but blurs the pattern: the binned irradiance is
+    filtered by :func:`water_mtf` along the path :math:`D/\cos\theta_t` of the refracted Sun. The light
+    scattered outside the small angles, and the diffuse sky light, are not included.
 
     :param eta: surface elevation (m) on a square periodic grid, of shape ``(n, n)``, indexed ``[y, x]``.
     :param dx: grid spacing (m).
@@ -457,12 +504,17 @@ def refracted_irradiance_2d(eta, dx, sza, depths, saa=0., m=1.334, nbins=None, s
     :param nbins: number of bins along each axis (default ``n // 8``).
     :param slope_x, slope_y: :math:`\partial\eta/\partial x`, :math:`\partial\eta/\partial y` if known
         (default: spectral derivatives of ``eta``).
-    :param ray_noise: also return the variance of the binned irradiance due to the finite number of rays, if they
-        landed at random (the limit at depth, where the rays from neighbouring cells have crossed):
-        :math:`\sum_i w_i^2\,(dx/\Delta)^4 / N_{bins}`, :math:`w_i` the ray weights and :math:`\Delta` the bin
-        size. Subtract it from the variance of the irradiance to remove the counting noise.
+    :param ray_noise: also return, for each depth, the variance of the binned irradiance due to the finite number
+        of rays, if they landed at random (the limit at depth, where the rays from neighbouring cells have
+        crossed): :math:`\sum_i w_i^2\,(dx/\Delta)^4 / N_{bins}`, :math:`w_i` the ray weights and :math:`\Delta`
+        the bin size, times the mean square of the MTF with scattering. Subtract it from the variance of the
+        irradiance to remove the counting noise.
+    :param absorption: absorption coefficient of the water :math:`a` (1/m).
+    :param scattering: scattering coefficient :math:`b` (1/m).
+    :param bb_ratio: backscattering ratio :math:`b_b/b` (default 0.0183, Petzold's average particle).
+    :param theta0: angular width of the forward scattering (rad), see :func:`water_mtf`.
     :return: ``(xc, E)``: the bin centres along each axis (m, from 0) and the irradiance, of shape
-        ``(len(depths), nbins, nbins)``, indexed ``[depth, y, x]`` (and the noise variance with
+        ``(len(depths), nbins, nbins)``, indexed ``[depth, y, x]`` (and the noise variance for each depth with
         ``ray_noise=True``).
     '''
     eta = np.asarray(eta, dtype=float)
@@ -482,29 +534,41 @@ def refracted_irradiance_2d(eta, dx, sza, depths, saa=0., m=1.334, nbins=None, s
     lit = cos_i > 0
     cos_i = np.clip(cos_i, 0, 1)
     cos_t = np.sqrt(1 - (1 - cos_i ** 2) / m ** 2)
-    a = cos_i / m - cos_t
-    tz = np.abs(d[2] / m + a * nz)
-    sx = (d[0] / m + a * nx) / tz
-    sy = (d[1] / m + a * ny) / tz
+    g = cos_i / m - cos_t
+    tz = np.abs(d[2] / m + g * nz)
+    sx = (d[0] / m + g * nx) / tz
+    sy = (d[1] / m + g * ny) / tz
     w = (np.where(lit, cos_i * norm / np.cos(th) * fresnel_transmission(cos_i, m)[0], 0.)).ravel()
-    del nx, ny, nz, cos_i, cos_t, a, tz, lit, norm
+    del nx, ny, nz, cos_i, cos_t, g, lit, norm
+    loss = absorption + bb_ratio * scattering
+    inv_tz = (1. / tz).ravel()
+    del tz
     xg = (np.arange(n) * dx)[None, :]
     yg = (np.arange(n) * dx)[:, None]
     db = L / nbins
     off = dx / 2                                   # bins aligned with the cells: exact for a flat surface
     depths = np.atleast_1d(depths)
     E = np.empty((len(depths), nbins, nbins))
+    nv = np.empty(len(depths))
+    cos_t0 = np.sqrt(1 - np.sin(th) ** 2 / m ** 2)
+    kb = 2 * np.pi * np.fft.fftfreq(nbins, db)
+    b_f = (1 - bb_ratio) * scattering
     for j, D in enumerate(depths):
         h = eta + D
         ix = (np.floor(((xg + h * sx + off) % L) / db).astype(np.int64) % nbins).ravel()
         iy = (np.floor(((yg + h * sy + off) % L) / db).astype(np.int64) % nbins).ravel()
-        E[j] = np.bincount(iy * nbins + ix, weights=w, minlength=nbins * nbins).reshape(nbins, nbins)
+        wj = w * np.exp(-loss * h.ravel() * inv_tz) if loss > 0 else w
+        E[j] = np.bincount(iy * nbins + ix, weights=wj, minlength=nbins * nbins).reshape(nbins, nbins)
+        nv[j] = np.sum(wj ** 2)
+        if b_f > 0:
+            M = water_mtf(kb[None, :], kb[:, None], D / cos_t0, b_f, theta0, cos_t0, saa)
+            E[j] = np.real(np.fft.ifft2(np.fft.fft2(E[j]) * M))
+            nv[j] *= np.mean(M ** 2)
     E *= dx * dx / (db * db)
     xc = (np.arange(nbins) + 0.5) * db - off
     if ray_noise:
-        return xc, E, np.sum(w ** 2) * (dx * dx / (db * db)) ** 2 / nbins ** 2
+        return xc, E, nv * (dx * dx / (db * db)) ** 2 / nbins ** 2
     return xc, E
-
 
 
 class ShortWaveSea:

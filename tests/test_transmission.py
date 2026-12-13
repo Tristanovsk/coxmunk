@@ -177,4 +177,31 @@ def test_wave_focusing_2d():
     _, E, nv = refracted_irradiance_2d(eta, sea.dx, 30., [0.1, 2.], slope_x=sx, slope_y=sy, nbins=32,
                                        ray_noise=True)
     np.testing.assert_allclose(E[0].mean(), E[1].mean(), rtol=1e-12)
-    assert 0 < nv < E[1].var()
+    assert np.all(nv > 0) and nv[1] < E[1].var()
+
+
+def test_wave_focusing_water_attenuation():
+    from coxmunk.transmission import refracted_irradiance_2d, ShortWaveSea, water_mtf
+    sza, a, b = 40., 0.1, 0.5
+    cos_t = np.sqrt(1 - np.sin(np.radians(sza)) ** 2 / M ** 2)
+    T = fresnel_transmission(np.cos(np.radians(sza)), M)[0]
+    D = np.array([1., 5.])
+    _, E = refracted_irradiance_2d(np.zeros((64, 64)), 0.01, sza, D, absorption=a, scattering=b)
+    np.testing.assert_allclose(E[:, 3, 5], T * np.exp(-(a + 0.0183 * b) * D / cos_t), rtol=1e-12)
+    # MTF: 1 at zero frequency, the unscattered fraction at high frequency, decreasing in between
+    kk = np.array([0., 1., 10., 100., 1e6])
+    Mk = water_mtf(kk, 0., 4., 0.5)
+    assert Mk[0] == 1. and np.all(np.diff(Mk) < 0)
+    assert Mk[-1] == pytest.approx(np.exp(-0.5 * 4.), rel=1e-4)
+    # absorption leaves the contrast, scattering keeps the mean (no backscattering) and damps the contrast
+    sea = ShortWaveSea(1., 256, 5., seed=1)
+    eta, sx, sy = sea.fields()
+    kw = dict(slope_x=sx, slope_y=sy, nbins=64)
+    _, E0 = refracted_irradiance_2d(eta, sea.dx, 30., [1.], **kw)
+    _, Ea = refracted_irradiance_2d(eta, sea.dx, 30., [1.], absorption=0.3, **kw)
+    _, Eb = refracted_irradiance_2d(eta, sea.dx, 30., [1.], scattering=1., bb_ratio=0., **kw)
+    cv = lambda E: E.std() / E.mean()      # noqa: E731
+    assert cv(Ea) == pytest.approx(cv(E0), rel=0.02)
+    assert Ea.mean() < 0.8 * E0.mean()
+    assert Eb.mean() == pytest.approx(E0.mean(), rel=1e-12)
+    assert cv(Eb) < 0.8 * cv(E0)

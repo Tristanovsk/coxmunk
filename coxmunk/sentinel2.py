@@ -6,6 +6,8 @@ The pieces of the *Simulating a Sentinel-2 L1C image of swell in the sun glint* 
 * :class:`MSIGeometry`: idealized viewing geometry of the push-broom MSI: 12 staggered detectors, the
   parallax between the odd and even ones, the along-track offsets of the bands, hence a viewing
   direction **and an acquisition time** per band and detector;
+* the refractive index of the water at the wavelength of each band (:func:`band_index`,
+  :func:`coxmunk.water.refractive_index`), for the glint and the Fresnel-reflected paths;
 * :class:`Atmosphere`: single-scattering path reflectance (Rayleigh + Henyey-Greenstein aerosol, with
   the Fresnel-reflected paths), direct and diffuse transmittances, ozone;
 * :class:`Scene`: a swell field (:class:`coxmunk.surface.SwellField`) seen by one band: glint of the
@@ -22,6 +24,7 @@ replacement of the real per-band angle grids of the L1C metadata.
 import numpy as np
 
 from .surface import G, glint_reflectance
+from .water import refractive_index
 
 BANDS = {
     # band: wavelength (nm), resolution (m), solar irradiance E0 (W m-2 um-1), reference radiance
@@ -35,7 +38,16 @@ BANDS = {
     'B12': dict(wl=2202, res=20, E0=85.25, Lref=1.5, SNR=100, tau=2.085, rho_w=0.0),
 }
 '''Band constants: wavelength, resolution, solar irradiance, reference radiance and SNR, time offset to
-B02 and water-leaving reflectance of clear oceanic water.'''
+B02 and water-leaving reflectance of clear oceanic water. A band may also give the refractive index of the
+water ``m`` (see :func:`band_index`).'''
+
+
+def band_index(band, bands=BANDS):
+    '''Refractive index of the water in ``band``: the band's ``m`` if given, else
+    :func:`coxmunk.water.refractive_index` at its wavelength (20 °C, 33 PSU): 1.343 in B02, 1.320 in B11,
+    1.299 in B12. Give ``m=1.334`` in the band constants to keep the index of the visible.'''
+    b = bands[band]
+    return b['m'] if 'm' in b else float(refractive_index(b['wl']))
 
 
 # --------------------------------------------------------------------------------------------
@@ -119,6 +131,9 @@ class Atmosphere:
         parameter.
     tau_o3 : dict
         Ozone optical thickness per band.
+    bands : dict
+        Band constants (:data:`BANDS`); the Fresnel reflectance uses the refractive index of each band
+        (:func:`band_index`).
     '''
 
     def __init__(self, sza, saa, taua550=0.08, angstrom=1.0, omega_a=0.95, g_a=0.7, tau_o3=None, bands=BANDS):
@@ -138,7 +153,8 @@ class Atmosphere:
         cphi = np.cos(np.radians(vaa - self.saa))
         c_minus = -ms * mv - ss * sv * cphi            # direct backscattering
         c_plus = ms * mv - ss * sv * cphi              # paths with one Fresnel reflection
-        rF = _fresnel_r11(np.radians(sza)) + _fresnel_r11(np.radians(vza))
+        m = band_index(band, self.bands)
+        rF = _fresnel_r11(np.radians(sza), m) + _fresnel_r11(np.radians(vza), m)
         p_ray = lambda c: 0.75 * (1 + c ** 2)  # noqa: E731
         p_hg = lambda c: (1 - G_A ** 2) / (1 + G_A ** 2 - 2 * G_A * c) ** 1.5  # noqa: E731
         airmass = 1 / ms + 1 / mv
@@ -197,6 +213,8 @@ class Scene:
         For the radiometric noise.
     stats : str or object, optional
         Slope statistics of the wind waves.
+    bands : dict
+        Band constants (:data:`BANDS`); the glint uses the refractive index of each band (:func:`band_index`).
     '''
 
     def __init__(self, swell, X, dx, sza, saa, ws, wind_to, atmosphere, geometry=None, rng=None, stats='bh2006',
@@ -223,7 +241,8 @@ class Scene:
     def glint(self, band, slopes=(0., 0.)):
         '''Glint reflectance in the viewing directions of ``band``.'''
         vza, vaa, _ = self.geometry.view(self.X, band)
-        return glint_reflectance(self.sza, self.saa, vza, vaa, self.ws, self.wind_to, *slopes, stats=self.stats)
+        return glint_reflectance(self.sza, self.saa, vza, vaa, self.ws, self.wind_to, *slopes, stats=self.stats,
+                                 m=band_index(band, self.bands))
 
     def simulate_band(self, band, time_from=None, view_from=None, res=None, noise=True):
         '''TOA reflectance (noise-free), L1C digital numbers and noise standard deviation of one band, on
@@ -233,7 +252,8 @@ class Scene:
         res = int(res or b['res'])
         vza, vaa, _ = self.geometry.view(self.X, view_from or band)
         sx, sy = self.slopes_seen(time_from or band)
-        rho_g = glint_reflectance(self.sza, self.saa, vza, vaa, self.ws, self.wind_to, sx, sy, stats=self.stats)
+        rho_g = glint_reflectance(self.sza, self.saa, vza, vaa, self.ws, self.wind_to, sx, sy, stats=self.stats,
+                                  m=band_index(band, self.bands))
         rho = self.atmosphere.toa(band, vza, vaa, rho_g)
         rho = aggregate(np.real(np.fft.ifft2(np.fft.fft2(rho) * mtf(self.freq, res))), int(res / self.dx))
         mus = np.cos(np.radians(self.sza))
