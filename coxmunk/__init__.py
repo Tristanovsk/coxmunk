@@ -1,5 +1,5 @@
 __package__ = 'coxmunk'
-__version__ = '1.9.0'
+__version__ = '1.9.1'
 
 from .coxmunk import sunglint
 from .wind import whitecap_coverage, glint_whitecap, retrieve_wind_speed, glint_directions

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.9.1
+
+### Changed
+- Docstrings of `coxmunk.uncertainty`, `coxmunk.water` and `coxmunk.sentinel2`: cross-references with the full
+  names (`~coxmunk.uncertainty.GLINT_FLAGS`...), so that they resolve by intersphinx in the documentation of the
+  packages that re-export these functions (radcalnet_oc).
+
 ## 1.9.0
 
 ### Added

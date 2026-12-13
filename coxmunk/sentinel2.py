@@ -3,20 +3,20 @@ Simulation of Sentinel-2 MSI images of the sun glint over a resolved sea surface
 
 The pieces of the *Simulating a Sentinel-2 L1C image of swell in the sun glint* tutorial:
 
-* :class:`MSIGeometry`: idealized viewing geometry of the push-broom MSI: 12 staggered detectors, the
+* :class:`~coxmunk.sentinel2.MSIGeometry`: idealized viewing geometry of the push-broom MSI: 12 staggered detectors, the
   parallax between the odd and even ones, the along-track offsets of the bands, hence a viewing
   direction **and an acquisition time** per band and detector;
-* the refractive index of the water at the wavelength of each band (:func:`band_index`,
+* the refractive index of the water at the wavelength of each band (:func:`~coxmunk.sentinel2.band_index`,
   :func:`coxmunk.water.refractive_index`), for the glint and the Fresnel-reflected paths;
-* :class:`Atmosphere`: single-scattering path reflectance (Rayleigh + Henyey-Greenstein aerosol, with
+* :class:`~coxmunk.sentinel2.Atmosphere`: single-scattering path reflectance (Rayleigh + Henyey-Greenstein aerosol, with
   the Fresnel-reflected paths), direct and diffuse transmittances, ozone;
-* :class:`Scene`: a swell field (:class:`coxmunk.surface.SwellField`) seen by one band: glint of the
+* :class:`~coxmunk.sentinel2.Scene`: a swell field (:class:`coxmunk.surface.SwellField`) seen by one band: glint of the
   tilted surface at the band's time and direction, atmosphere, MTF, pixel aggregation, noise and
   L1C digital numbers;
-* :func:`cross_spectrum_analysis`: direction and phase speed of the swell from the cross-spectrum of
+* :func:`~coxmunk.sentinel2.cross_spectrum_analysis`: direction and phase speed of the swell from the cross-spectrum of
   two bands acquired at different times (Kudryavtsev et al., 2017a, b).
 
-Azimuths are in degrees clockwise from North; distances in m; the band constants (:data:`BANDS`)
+Azimuths are in degrees clockwise from North; distances in m; the band constants (:data:`~coxmunk.sentinel2.BANDS`)
 are the ESA values used in the tutorial. This is a controlled model for method studies, not a
 replacement of the real per-band angle grids of the L1C metadata.
 '''
@@ -39,7 +39,7 @@ BANDS = {
 }
 '''Band constants: wavelength, resolution, solar irradiance, reference radiance and SNR, time offset to
 B02 and water-leaving reflectance of clear oceanic water. A band may also give the refractive index of the
-water ``m`` (see :func:`band_index`).'''
+water ``m`` (see :func:`~coxmunk.sentinel2.band_index`).'''
 
 
 def band_index(band, bands=BANDS):
@@ -132,8 +132,8 @@ class Atmosphere:
     tau_o3 : dict
         Ozone optical thickness per band.
     bands : dict
-        Band constants (:data:`BANDS`); the Fresnel reflectance uses the refractive index of each band
-        (:func:`band_index`).
+        Band constants (:data:`~coxmunk.sentinel2.BANDS`); the Fresnel reflectance uses the refractive index of
+        each band (:func:`~coxmunk.sentinel2.band_index`).
     '''
 
     def __init__(self, sza, saa, taua550=0.08, angstrom=1.0, omega_a=0.95, g_a=0.7, tau_o3=None, bands=BANDS):
@@ -214,7 +214,8 @@ class Scene:
     stats : str or object, optional
         Slope statistics of the wind waves.
     bands : dict
-        Band constants (:data:`BANDS`); the glint uses the refractive index of each band (:func:`band_index`).
+        Band constants (:data:`~coxmunk.sentinel2.BANDS`); the glint uses the refractive index of each band
+        (:func:`~coxmunk.sentinel2.band_index`).
     '''
 
     def __init__(self, swell, X, dx, sza, saa, ws, wind_to, atmosphere, geometry=None, rng=None, stats='bh2006',
