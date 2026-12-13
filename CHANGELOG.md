@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.9.1
 
 ### Changed
 - Docstrings of `coxmunk.uncertainty`, `coxmunk.water` and `coxmunk.sentinel2`: cross-references with the full
