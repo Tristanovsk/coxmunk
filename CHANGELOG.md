@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.10.0
+
+### Fixed
+- Gram-Charlier slope density of the directional statistics `cm_dir` and `bh2006` (`sunglint`,
+  `slopes.pdf_gram_charlier` and the classes and functions built on it, `transmission`), checked against Munk
+  (2009, Eqs. 2, 3 and 9) and Cox and Munk (1956, Eq. 6.2-8):
+  - the peakedness coefficients were on the wrong axes: the coefficients are given in the convention of Cox and
+    Munk and Bréon and Henriot (first index: crosswind), but `c40` multiplied the polynomial of the slope along
+    the wind and `c04` the crosswind one. Upwind and crosswind excess kurtosis are now 0.40 and 0.30 for `bh2006`
+    (Munk 2009, Eq. 9), 0.23 and 0.40 for `cm_dir` (Cox and Munk 1956), instead of the reverse;
+  - the `c30` skewness term had the wrong sign: `z_up` is the slope along the downwind direction (Munk's `x`), so
+    that <xi^3> = -c30 = c03, negative with the wind; the mode of the slopes is now on the windward faces and the
+    glitter pattern shifts downwind, as observed by Cox and Munk (it shifted upwind).
+  The isotropic statistics (`cm_iso`, `cm_iso_t`, `cm_iso_mix`, the `s2_aeronet_2026` preset), the slope variances,
+  the shadowing and the peakedness of Chapron et al. (`peakedness_gram_charlier`) are unchanged; the density
+  averaged over the azimuth (`pdf_gram_charlier_azimuth_mean`) changes by less than 1.5 % (the skewness averages
+  out, the peakedness moves between axes of different variances). The `cm_dir` and `bh2006` glint changes
+  mostly through the skewness: where the glint exceeds half its maximum (SZA 20-65 deg, VZA 0-60 deg), by
+  -10 to +12 % at 7 m/s and -26 to +23 % at 12 m/s depending on the wind direction, by less than 4 % (`bh2006`)
+  or 7 % (`cm_dir`) at 3 m/s; more in the wings. The brightest point of the principal plane at SZA 30 deg and
+  7 m/s moves by 3.5 deg of VZA, downwind.
+
+### Added
+- Tests of the convention: `pdf_gram_charlier` against Munk (2009) Eq. 2 with his Eq. 9 values and against Cox and
+  Munk (1956) Eq. 6.2-8, the moments (Munk 2009, Eq. 3), the density of `sunglint` against `pdf_gram_charlier`, and
+  the downwind shift of the glitter. The regression test against 1.3.1 rescales the 1.3.1 values of `cm_dir` and
+  `bh2006` by the ratio of the two densities.
+
 ## 1.9.1
 
 ### Changed

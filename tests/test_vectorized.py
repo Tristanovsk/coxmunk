@@ -4,7 +4,7 @@ import time
 import numpy as np
 import pytest
 
-from coxmunk import sunglint
+from coxmunk import sunglint, slopes
 
 DATA = os.path.join(os.path.dirname(__file__), 'data')
 REF = np.load(os.path.join(DATA, 'reference_1.3.1.npz'))
@@ -23,6 +23,7 @@ RTOL = 1e-10  # one ulp of input moves I and P by up to ~2e-12: margin for other
 # cos sigma = +-1, which turns a one-ulp difference of the math library into ~sqrt(eps) ~ 1.5e-8 rad: U is
 # then a platform-dependent noise of order 1e-8 of I, in 1.3.1 as in 1.4.0. Bound it at 1e-6 of I.
 RTOL_U = 1e-6
+ATOL = 1e-300
 
 
 def assert_matches(new, ref, n_scaled=None):
@@ -37,8 +38,38 @@ def assert_matches(new, ref, n_scaled=None):
     scale = np.where(col < n_scaled, np.abs(ref[..., :1]), np.abs(ref))
     rtol = np.where((col == 2) & (n_scaled > 2), RTOL_U, RTOL)
     err = np.abs(new - ref)
-    bad = ok & (err > rtol * scale)
+    # ATOL: the 1.10.0 densities of cm_dir and bh2006 can underflow to a subnormal number where 1.3.1 gave 0
+    bad = ok & (err > rtol * scale) & (err > ATOL)
     assert not bad.any(), f'{bad.sum()} values differ, worst {np.max(np.where(bad, err / np.maximum(scale, 1e-300), 0)):.1e}'
+
+
+# coxmunk 1.10.0 fixed the Gram-Charlier density of cm_dir and bh2006 (sign of the c30 skewness term and
+# axes of the c40 / c04 peakedness, Munk 2009 Eqs. 2 and 9): only the slope density changes. The 1.3.1
+# reference is kept and rescaled by the ratio of the new density to the 1.3.1 one at the same slopes.
+def _bracket(z_up, z_cr, ws, stats, version):
+    """Gram-Charlier polynomial of 1.3.1 (version 0) or 1.10.0 (version 1): the Gaussian factor is the same"""
+    p = slopes.GRAM_CHARLIER[stats]
+    xi, eta = z_up / np.sqrt(p['s_up2'](ws)), z_cr / np.sqrt(p['s_cr2'](ws))
+    c12, c30 = -p['c21'](ws), -p['c03'](ws)
+    k_xi, k_eta = (p['c40'], p['c04']) if version == 0 else (p['c04'], p['c40'])
+    sign30 = -1 if version == 0 else 1
+    return (1 + c12 * xi * (1 - eta ** 2) / 2 + sign30 * c30 * xi * (3 - xi ** 2) / 6
+            + k_xi * (3 - 6 * xi ** 2 + xi ** 4) / 24 + p['c22'] * (1 - xi ** 2) * (1 - eta ** 2) / 4
+            + k_eta * (3 - 6 * eta ** 2 + eta ** 4) / 24)
+
+
+def density_ratio(ic, it, geoms=None):
+    """new / 1.3.1 slope density of case ic, tilt it (1 for the isotropic statistics)"""
+    stats, ws, wazi, kw = CASES[ic]
+    geoms = GEOMS if geoms is None else geoms
+    if stats not in ('cm_dir', 'bh2006'):
+        return np.ones(len(np.atleast_2d(geoms)))
+    tilt, tilt_azi = TILTS[it]
+    sza, vza, azi = np.atleast_2d(geoms).T
+    g = sunglint(sza, vza, azi, tilt=tilt, tilt_azi=tilt_azi)
+    z_up, z_cr = g.sunglint(ws, wazi, stats=stats, slope=True)[:2]
+    ratio = _bracket(z_up, z_cr, ws, stats, 1) / _bracket(z_up, z_cr, ws, stats, 0)
+    return np.where(np.isfinite(ratio), ratio, 1.)
 
 
 PARAMS = [(ic, it, shadow) for ic in range(len(CASES)) for it in range(len(TILTS)) for shadow in (False, True)]
@@ -50,7 +81,7 @@ def test_vectorized_equals_scalar_reference(ic, it, shadow):
     tilt, tilt_azi = TILTS[it]
     sza, vza, azi = GEOMS.T
     out = sunglint(sza, vza, azi, tilt=tilt, tilt_azi=tilt_azi).sunglint(ws, wazi, stats=stats, shadow=shadow, **kw)
-    assert_matches(np.stack(out, -1), REF[f'iquv_{ic}_{it}_{int(shadow)}'])
+    assert_matches(np.stack(out, -1), REF[f'iquv_{ic}_{it}_{int(shadow)}'] * density_ratio(ic, it)[:, None])
 
 
 @pytest.mark.parametrize('ic,it', [(ic, it) for ic in range(len(CASES)) for it in range(len(TILTS))])
@@ -59,7 +90,9 @@ def test_vectorized_check_output(ic, it):
     tilt, tilt_azi = TILTS[it]
     sza, vza, azi = GEOMS.T
     out = sunglint(sza, vza, azi, tilt=tilt, tilt_azi=tilt_azi).sunglint(ws, wazi, stats=stats, slope='check', **kw)
-    assert_matches(np.stack(out, -1), REF[f'check_{ic}_{it}'], n_scaled=4)
+    ref = REF[f'check_{ic}_{it}'].copy()
+    ref[:, 4] *= density_ratio(ic, it)  # column 4: slope density
+    assert_matches(np.stack(out, -1), ref, n_scaled=4)
 
 
 @pytest.mark.parametrize('ic', range(0, len(CASES), 4))
@@ -70,7 +103,7 @@ def test_scalar_calls_unchanged(ic):
         for k in range(0, len(GEOMS), 7):
             out = sunglint(*GEOMS[k], tilt=tilt, tilt_azi=tilt_azi).sunglint(ws, wazi, stats=stats, **kw)
             assert all(np.ndim(x) == 0 for x in out)
-            assert_matches(out, ref[k])
+            assert_matches(out, ref[k] * density_ratio(ic, it, GEOMS[k])[0])
 
 
 def test_wind_speed_and_direction_arrays():
