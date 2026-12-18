@@ -141,6 +141,11 @@ and are rotated into the wind frame:
    z_{up} = \cos\phi_w \, z_x + \sin\phi_w \, z_y, \qquad
    z_{cr} = -\sin\phi_w \, z_x + \cos\phi_w \, z_y
 
+:math:`z_{up}` is the component of the surface gradient along the downwind
+direction :math:`\phi_w`: positive where the surface rises downwind, on the long
+windward faces of the waves, as the :math:`x` slope of [Munk2009]_ (whose
+:math:`x` axis points downwind).
+
 Wave slope statistics
 ---------------------
 
@@ -233,13 +238,20 @@ With the normalized slopes :math:`\xi = z_{up}/\sigma_{up}` and
    P(\xi, \eta) = \frac{e^{-(\xi^2 + \eta^2)/2}}{2\pi\,\sigma_{up}\,\sigma_{cr}}
    \Big[ 1
    + \tfrac{c_{12}}{2}\,\xi\,(1 - \eta^2)
-   - \tfrac{c_{30}}{6}\,\xi\,(3 - \xi^2)
-   + \tfrac{c_{40}}{24}\,(3 - 6\xi^2 + \xi^4)
+   + \tfrac{c_{30}}{6}\,\xi\,(3 - \xi^2)
+   + \tfrac{c_{04}}{24}\,(3 - 6\xi^2 + \xi^4)
    + \tfrac{c_{22}}{4}\,(1 - \xi^2)(1 - \eta^2)
-   + \tfrac{c_{04}}{24}\,(3 - 6\eta^2 + \eta^4)
+   + \tfrac{c_{40}}{24}\,(3 - 6\eta^2 + \eta^4)
    \Big]
 
-where :math:`c_{12} = -c_{21}` and :math:`c_{30} = -c_{03}`. The variances and
+where :math:`c_{12} = -c_{21}` and :math:`c_{30} = -c_{03}`. The coefficients are those of
+[CoxMunk1954]_ and [BreonHenriot2006]_, whose first index counts the powers of the crosswind slope
+and the second those of the upwind slope; [Munk2009]_ counts the upwind slope first, so that the
+crosswind peakedness :math:`c_{40}` multiplies the polynomial in :math:`\eta` and the upwind
+peakedness :math:`c_{04}` the polynomial in :math:`\xi` (Munk 2009, Eq. 9, gives the
+[BreonHenriot2006]_ values 0.4 and 0.3 as his :math:`c_{40}` and :math:`c_{04}`). The skewness
+gives :math:`\langle\xi^3\rangle = -c_{30} = c_{03}`, negative with the wind: the mode of the
+slopes is on the windward faces and the glitter pattern shifts downwind (Munk 2009, Eqs. 3 and 8). The variances and
 the skewness (:math:`c_{21}`, :math:`c_{03}`) and peakedness (:math:`c_{40}`,
 :math:`c_{22}`, :math:`c_{04}`) coefficients are:
 

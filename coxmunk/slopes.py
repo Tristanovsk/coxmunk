@@ -33,7 +33,9 @@ GRAM_CHARLIER = {
                    c40=0.30, c22=0.12, c04=0.40),
 }
 '''Gram-Charlier coefficients of Cox & Munk (1954, ``'cm_dir'``) and Bréon & Henriot (2006,
-``'bh2006'``) as functions of the wind speed :math:`U` (m/s).'''
+``'bh2006'``) as functions of the wind speed :math:`U` (m/s), in their convention: the first index counts
+the powers of the crosswind slope, the second those of the upwind slope (``c40``: crosswind peakedness,
+``c04``: upwind peakedness).'''
 
 
 PRESETS = {
@@ -115,16 +117,19 @@ def pdf_lognormal_mosaic(t2, mss_mean, s):
 # --------------------------------------------------------------------------------------------
 def pdf_gram_charlier(z_up, z_cr, ws, stats='bh2006', scale=1.):
     r'''Gram-Charlier slope density, convention of Munk (2009), with the coefficients of
-    :data:`GRAM_CHARLIER`; ``scale`` multiplies both rms slopes (shape kept).'''
+    :data:`GRAM_CHARLIER`; ``scale`` multiplies both rms slopes (shape kept). Munk counts the upwind
+    slope first: his :math:`c_{12}, c_{30}, c_{40}, c_{04}` are :math:`-c_{21}, -c_{03}, c_{04}, c_{40}`
+    of :data:`GRAM_CHARLIER` (Munk 2009, Eq. 9). ``z_up`` is the slope along the downwind direction
+    (Munk's :math:`x`), so that :math:`\langle\xi^3\rangle = -c_{30} = c_{03}` (Munk 2009, Eq. 3).'''
     p = GRAM_CHARLIER[stats]
     su, sc = scale * np.sqrt(p['s_up2'](ws)), scale * np.sqrt(p['s_cr2'](ws))
     xi, eta = z_up / su, z_cr / sc
     c12, c30 = -p['c21'](ws), -p['c03'](ws)
     c40, c22, c04 = p['c40'], p['c22'], p['c04']
     return np.exp(-(xi ** 2 + eta ** 2) / 2) / (2 * np.pi * su * sc) * (
-        1 + c12 * xi * (1 - eta ** 2) / 2 - c30 * xi * (3 - xi ** 2) / 6
-        + c40 * (3 - 6 * xi ** 2 + xi ** 4) / 24 + c22 * (1 - xi ** 2) * (1 - eta ** 2) / 4
-        + c04 * (3 - 6 * eta ** 2 + eta ** 4) / 24)
+        1 + c12 * xi * (1 - eta ** 2) / 2 + c30 * xi * (3 - xi ** 2) / 6
+        + c04 * (3 - 6 * xi ** 2 + xi ** 4) / 24 + c22 * (1 - xi ** 2) * (1 - eta ** 2) / 4
+        + c40 * (3 - 6 * eta ** 2 + eta ** 4) / 24)
 
 
 def pdf_gram_charlier_azimuth_mean(t2, ws, stats='bh2006', n=72):

@@ -345,15 +345,18 @@ class sunglint:
             P(\xi, \eta) = \frac{e^{-(\xi^2 + \eta^2)/2}}{2\pi\,\sigma_{up}\,\sigma_{cr}}
             \Big[ 1
             + \tfrac{c_{12}}{2}\,\xi\,(1 - \eta^2)
-            - \tfrac{c_{30}}{6}\,\xi\,(3 - \xi^2)
-            + \tfrac{c_{40}}{24}\,(3 - 6\xi^2 + \xi^4)
+            + \tfrac{c_{30}}{6}\,\xi\,(3 - \xi^2)
+            + \tfrac{c_{04}}{24}\,(3 - 6\xi^2 + \xi^4)
             + \tfrac{c_{22}}{4}\,(1 - \xi^2)(1 - \eta^2)
-            + \tfrac{c_{04}}{24}\,(3 - 6\eta^2 + \eta^4)
+            + \tfrac{c_{40}}{24}\,(3 - 6\eta^2 + \eta^4)
             \Big]
 
         where :math:`c_{12} = -c_{21}` and :math:`c_{30} = -c_{03}`, with the
-        skewness coefficients :math:`c_{21}` and :math:`c_{03}` given in the
-        convention of [CoxMunk1954]_ and [BreonHenriot2006]_:
+        coefficients given in the convention of [CoxMunk1954]_ and
+        [BreonHenriot2006]_, whose first index counts the powers of the
+        crosswind slope: the crosswind peakedness :math:`c_{40}` multiplies the
+        polynomial in :math:`\eta`, the upwind peakedness :math:`c_{04}` the
+        polynomial in :math:`\xi` ([Munk2009]_, Eq. 9):
 
         .. list-table::
            :header-rows: 1
@@ -586,7 +589,11 @@ class sunglint:
                 # rotation of the slopes into the wind frame (upwind, crosswind)
                 z_up = np.cos(wazi) * zx + np.sin(wazi) * zy
                 z_cr = -np.sin(wazi) * zx + np.cos(wazi) * zy
-                # Gram-Charlier expansion, convention of Munk (2009)
+                # Gram-Charlier expansion, convention of Munk (2009), his Eq. 2: xi = z_up / s_up, slope along the
+                # downwind direction (Munk's x), eta crosswind; the coefficients
+                # are in the convention of Cox and Munk and Breon and Henriot (first index: crosswind), hence
+                # c12 = -c21, c30 = -c03 and the upwind peakedness c04 on xi, the crosswind c40 on eta (Munk 2009,
+                # Eq. 9: c40 = 0.4, c04 = 0.3 for BH)
                 s_cr, s_up = np.sqrt(s_cr2), np.sqrt(s_up2)
                 eta = z_cr / s_cr
                 xi = z_up / s_up
@@ -594,11 +601,11 @@ class sunglint:
                 c30 = -c03
                 Pdist_ = np.exp(-(xi ** 2 + eta ** 2) / 2) / (2. * np.pi * s_cr * s_up) * \
                          (1. +
-                          c12 * xi * (1 - eta ** 2) / 2 -
+                          c12 * xi * (1 - eta ** 2) / 2 +
                           c30 * xi * (3 - xi ** 2) / 6. +
-                          c40 * (3 - 6 * xi ** 2 + xi ** 4) / 24. +
+                          c04 * (3 - 6 * xi ** 2 + xi ** 4) / 24. +
                           c22 * (1 - xi ** 2) * (1 - eta ** 2) / 4. +
-                          c04 * (3 - 6. * eta ** 2 + eta ** 4) / 24.)
+                          c40 * (3 - 6. * eta ** 2 + eta ** 4) / 24.)
 
             # ---------------------------------------------------------------------*
             #                    Rotation in the reference plane
