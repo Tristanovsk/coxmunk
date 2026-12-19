@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- `coxmunk.foam`: effective reflectance of the whitecap foam from 300 to 2500 nm, `foam_reflectance(wl)` =
+  0.22 (Koepke 1984, visible) times the spectral factor `spectral_factor(wl, model)`, 1 at 550 nm:
+  - `'dierssen2019'` (default): polynomial of Dierssen (2019, Figs. 3B and 4A; Eq. 7 of the paper has a sign typo,
+    +8.66 x for -8.66 x) in log10 of the water absorption, with `water_absorption(wl)` from the imaginary index of
+    Segelstein (1981) (new data file `water_k_segelstein1981.txt`, from the public-domain refractiveindex.info
+    database): 0.90 at 665 nm, 0.64 at 865 nm, 0.13 at 1610 nm, 0.064 at 2190 nm;
+  - `'frouin1996'`: the measurements of Frouin et al. (1996), constant from 440 to 650 nm and decreased by 40 %, 50 %
+    and 85 % at 850, 1020 and 1650 nm (NaN above 1650 nm).
+- `wind.glint_whitecap(..., wl=)`: foam reflectance of `coxmunk.foam` at the wavelength (scalar or one per
+  geometry); `foam_reflectance` also accepts one value per geometry. Without `wl` or `foam_reflectance`, the foam
+  reflectance is 0.13, as before.
+
 ## 1.10.0
 
 ### Fixed
