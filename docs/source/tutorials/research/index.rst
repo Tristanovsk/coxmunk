@@ -6,7 +6,7 @@ tilted reference planes, inhomogeneous sea states, the apparent size of the
 Sun, the glitter as a sensor of slicks, eddies and swell, a simulated
 Sentinel-2 image of swell in the glint, the heavy-tailed slope statistics
 fitted on Sentinel-2 matchups, the same questions for the glint seen from under
-the sea, and other open questions.
+the sea, the spectral reflectance of the whitecap foam, and other open questions.
 
 .. toctree::
    :maxdepth: 2
@@ -18,6 +18,7 @@ the sea, and other open questions.
    glitter_roughness_waves
    sentinel2_swell_glint
    heavy_tailed_slopes
+   whitecap_foam
    underwater_sun_glitter
    wave_focusing
    wave_focusing_2d

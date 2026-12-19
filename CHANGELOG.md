@@ -14,6 +14,9 @@
 - `wind.glint_whitecap(..., wl=)`: foam reflectance of `coxmunk.foam` at the wavelength (scalar or one per
   geometry); `foam_reflectance` also accepts one value per geometry. Without `wl` or `foam_reflectance`, the foam
   reflectance is 0.13, as before.
+- Research notebook `whitecap_foam`: foam spectrum of the two models at the Sentinel-2 bands, sign typo of Eq. 7
+  of Dierssen (2019), whitecaps against glint with the wind and the azimuth, whitecaps left in the near infrared
+  and the visible by a glint correction based on B12.
 
 ## 1.10.0
 

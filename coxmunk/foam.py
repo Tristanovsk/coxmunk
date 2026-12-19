@@ -34,9 +34,9 @@ near infrared and the SWIR, so that the foam reflectance decreases with the abso
   650 nm and decreases, relative to 440 nm, by 40 % at 850 nm, 50 % at 1020 nm and 85 % at 1650 nm; interpolated
   linearly in wavelength between these values (1 below 650 nm, NaN above 1650 nm, where it was not measured).
 
-The two agree within 0.08 where both are defined (0.90 and 0.97 at 665 nm, 0.64 and 0.59 at 865 nm, 0.44 and 0.50
-at 1020 nm, 0.14 and 0.15 at 1650 nm); the first one also gives the troughs of the water absorption bands (756, 980,
-1200 nm) and 0.064 at 2190 nm (Sentinel-2 B12). In the open ocean (9--12 m/s), [Moore2000]_ found a smaller
+The two agree within 0.08 at 665, 865, 1020 and 1650 nm (0.90 and 0.97, 0.64 and 0.59, 0.44 and 0.50, 0.14 and
+0.15); the first one also gives the troughs of the water absorption bands (756, 980, 1200 nm), which the linear
+interpolation of the second one misses (0.42 and 0.54 at 945 nm), and 0.064 at 2190 nm (Sentinel-2 B12). In the open ocean (9--12 m/s), [Moore2000]_ found a smaller
 decrease of the whitecap signal, to about 0.8 at 860 nm, which they attribute to bubbles injected less deep than by
 the breaking waves of the surf zone.
 
