@@ -51,8 +51,11 @@ whitecaps is given by the power law of [Monahan1980]_
 
    f_f = 2.95\times10^{-6}\, U^{3.52}
 
-The foam is assumed unpolarized, with a reflectance of 0.13 at 865 nm, so that
-the modelled signal is (:func:`~coxmunk.wind.glint_whitecap`)
+The foam is assumed unpolarized, with an effective reflectance of 0.13 at 865 nm
+(by default, or :func:`~coxmunk.foam.foam_reflectance` at the wavelength ``wl``:
+0.22 in the visible [Koepke1984]_, decreasing in the near infrared and the SWIR
+with the absorption by water [Dierssen2019]_), so that the modelled signal is
+(:func:`~coxmunk.wind.glint_whitecap`)
 
 .. math::
    :label: glint_whitecap
@@ -147,7 +150,8 @@ References
 ----------
 
 See [HarmelChami2012]_, [HarmelChami2013]_ and [Monahan1980]_ in
-:py:mod:`coxmunk.wind`, and [BreonHenriot2006]_ in :py:mod:`coxmunk.coxmunk`.
+:py:mod:`coxmunk.wind`, [Koepke1984]_ and [Dierssen2019]_ in :py:mod:`coxmunk.foam`, and
+[BreonHenriot2006]_ in :py:mod:`coxmunk.coxmunk`.
 
 .. [Neukermans2018] Neukermans, G., Harmel, T., Galí, M., et al. (2018).
    Harnessing remote sensing to address critical science questions on

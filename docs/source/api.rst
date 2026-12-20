@@ -10,6 +10,7 @@ The glint model is :class:`coxmunk.coxmunk.sunglint`. The other modules build on
 * :mod:`coxmunk.wind`: wind speed retrieval, whitecaps, equivalent wind;
 * :mod:`coxmunk.uncertainty`: uncertainty of the glint (slope statistics and wind), glint flags;
 * :mod:`coxmunk.water`: refractive index of sea water from 300 to 2500 nm;
+* :mod:`coxmunk.foam`: reflectance of the whitecap foam from 300 to 2500 nm;
 * :mod:`coxmunk.transmission`: the glint in transmission, seen from under water looking up;
 * :mod:`coxmunk.sun`: the limb-darkened solar disk;
 * :mod:`coxmunk.kumatage`: the glitter path seen from the sea surface, flat or curved;
@@ -28,6 +29,7 @@ The glint model is :class:`coxmunk.coxmunk.sunglint`. The other modules build on
    coxmunk.wind
    coxmunk.uncertainty
    coxmunk.water
+   coxmunk.foam
    coxmunk.transmission
    coxmunk.sun
    coxmunk.kumatage

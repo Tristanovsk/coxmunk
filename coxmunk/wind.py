@@ -15,7 +15,7 @@ where :math:`\mathbf{S}_g` is the Cox-Munk sunglint Stokes vector
 (:class:`coxmunk.coxmunk.sunglint`), :math:`T` and :math:`t_d` are the direct
 and diffuse atmospheric transmittances, :math:`f_f` is the whitecap coverage
 (:func:`whitecap_coverage`) and :math:`\mathbf{S}_{wc} = [R_{wc}, 0, 0]` is the
-unpolarized foam reflectance.
+unpolarized foam reflectance (:func:`coxmunk.foam.foam_reflectance`).
 
 The wind speed :math:`x` is retrieved by minimizing
 
@@ -46,6 +46,7 @@ import numpy as np
 from scipy import optimize
 
 from .coxmunk import sunglint
+from .foam import foam_reflectance as _foam_reflectance
 
 #: Stokes components that can be used in the retrieval
 COMPONENTS = ('I', 'Q', 'U')
@@ -87,7 +88,7 @@ def _as_geometries(geometries):
 
 
 def glint_whitecap(geometries, ws, wazi=0, stats='bh2006', shadow=True,
-                   T=1., td=1., foam_reflectance=0.13, m=1.334, **stats_kwargs):
+                   T=1., td=1., foam_reflectance=None, m=1.334, wl=None, **stats_kwargs):
     r'''
     Sunglint plus whitecap Stokes vector for a set of viewing geometries.
 
@@ -112,11 +113,15 @@ def glint_whitecap(geometries, ws, wazi=0, stats='bh2006', shadow=True,
     T, td : float or array_like, optional
         Direct and diffuse atmospheric transmittances (scalar or one value per
         geometry). Default 1 (no atmosphere).
-    foam_reflectance : float, optional
-        Reflectance of the foam :math:`R_{wc}`, assumed unpolarized
-        (default 0.13, typical of 865 nm).
+    foam_reflectance : float or array_like, optional
+        Effective reflectance of the foam :math:`R_{wc}`, assumed unpolarized (scalar or one value per
+        geometry). Default: :func:`coxmunk.foam.foam_reflectance` at ``wl`` when ``wl`` is given, else 0.13
+        (typical of 865 nm).
     m : float, optional
         Refractive index of water.
+    wl : float or array_like, optional
+        Wavelength (nm, scalar or one value per geometry), used only for the default foam reflectance; the
+        refractive index ``m`` is not changed (see :func:`coxmunk.water.refractive_index`).
     **stats_kwargs
         Parameters of the statistics passed to :meth:`coxmunk.coxmunk.sunglint.sunglint` (``nu``,
         ``f_tail``, ``sigma2_tail``, ``sigma2_coef``, ``preset``).
@@ -132,7 +137,10 @@ def glint_whitecap(geometries, ws, wazi=0, stats='bh2006', shadow=True,
     Sg = np.stack(sunglint(*geometries.T, m=m).sunglint(ws, wazi, stats=stats, shadow=shadow,
                                                         **stats_kwargs)[:3], axis=-1)   # all geometries in one call
     ff = whitecap_coverage(ws)
-    Swc = np.array([foam_reflectance, 0., 0.])
+    if foam_reflectance is None:
+        foam_reflectance = 0.13 if wl is None else _foam_reflectance(wl)
+    Rwc = np.reshape(foam_reflectance, (-1, 1)) if np.ndim(foam_reflectance) else foam_reflectance
+    Swc = Rwc * np.array([1., 0., 0.])
     T = np.reshape(T, (-1, 1)) if np.ndim(T) else T
     td = np.reshape(td, (-1, 1)) if np.ndim(td) else td
     return (1 - ff) * T * Sg + ff * td * Swc
@@ -186,7 +194,7 @@ def retrieve_wind_speed(observed, geometries, components=COMPONENTS, first_guess
         Upper limit (m/s) of the search for the uncertainty bounds.
     **kwargs
         Passed to :func:`glint_whitecap` (``wazi``, ``stats``, ``shadow``,
-        ``T``, ``td``, ``foam_reflectance``, ``m``, and the parameters of the statistics such as
+        ``T``, ``td``, ``foam_reflectance``, ``m``, ``wl``, and the parameters of the statistics such as
         ``preset``).
 
     Returns
