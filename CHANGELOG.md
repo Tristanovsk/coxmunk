@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.11.0
 
 ### Added
 - `coxmunk.foam`: effective reflectance of the whitecap foam from 300 to 2500 nm, `foam_reflectance(wl)` =
