@@ -76,3 +76,35 @@ def test_preset():
     np.testing.assert_array_equal(a, b)
     with pytest.raises(ValueError):
         g.sunglint(4., preset='unknown')
+
+
+def test_whitecap_coverage_models():
+    """Coverage models: the coefficients of Salisbury et al. (2013, Eqs. 1, 2, 10, in percent there), the
+    piecewise Callaghan et al. (2008) continuous at its switch, the default unchanged, unknown model refused."""
+    from coxmunk.wind import COVERAGE_MODELS, CALLAGHAN2008_SWITCH
+    u = 10.
+    assert whitecap_coverage(u) == whitecap_coverage(u, 'monahan1980') == pytest.approx(2.95e-6 * u ** 3.52)
+    assert whitecap_coverage(u, 'monahan1980_rbf') == pytest.approx(3.84e-4 * u ** 3.41 / 100)
+    assert whitecap_coverage(8., 'callaghan2008') == pytest.approx(3.18e-3 * (8. - 3.70) ** 3 / 100)
+    assert whitecap_coverage(15., 'callaghan2008') == pytest.approx(4.82e-4 * (15. + 1.98) ** 3 / 100)
+    assert whitecap_coverage(u, 'salisbury2013_10ghz') == pytest.approx(4.6e-3 * u ** 2.26 / 100)
+    assert whitecap_coverage(u, 'salisbury2013_37ghz') == pytest.approx(3.97e-2 * u ** 1.59 / 100)
+    # Callaghan: both pieces equal at the switch, inside their overlap; nil below 3.70 m/s
+    assert 9.25 < CALLAGHAN2008_SWITCH < 11.25
+    lo, hi = whitecap_coverage(np.array([CALLAGHAN2008_SWITCH - 1e-9, CALLAGHAN2008_SWITCH + 1e-9]), 'callaghan2008')
+    assert lo == pytest.approx(hi, rel=1e-6)
+    assert whitecap_coverage(3.5, 'callaghan2008') == 0.
+    ws = np.linspace(0, 40, 81)
+    for m in COVERAGE_MODELS:
+        f = whitecap_coverage(ws, m)
+        assert f.shape == ws.shape and np.all((f >= 0) & (f <= 1)) and np.all(np.diff(f) >= 0), m
+    with pytest.raises(ValueError, match='unknown whitecap coverage model'):
+        whitecap_coverage(5., 'koepke')
+
+
+def test_glint_whitecap_coverage_model():
+    """glint_whitecap(coverage=...): the whitecap term scales with the coverage of the model."""
+    geom = [[30., 30., 90.]]
+    base = glint_whitecap(geom, 12., stats='cm_iso', T=0., foam_reflectance=0.2)
+    cal = glint_whitecap(geom, 12., stats='cm_iso', T=0., foam_reflectance=0.2, coverage='callaghan2008')
+    assert cal[0, 0] / base[0, 0] == pytest.approx(whitecap_coverage(12., 'callaghan2008') / whitecap_coverage(12.))
