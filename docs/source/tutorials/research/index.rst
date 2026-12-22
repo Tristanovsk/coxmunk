@@ -5,7 +5,8 @@ Exploratory studies built on ``coxmunk``, beyond the standard use cases:
 tilted reference planes, inhomogeneous sea states, the apparent size of the
 Sun, the glitter as a sensor of slicks, eddies and swell, a simulated
 Sentinel-2 image of swell in the glint, the heavy-tailed slope statistics
-fitted on Sentinel-2 matchups, the same questions for the glint seen from under
+fitted on Sentinel-2 matchups, the glint scattered into the
+view from the sea around the pixel, the same questions for the glint seen from under
 the sea, the spectral reflectance of the whitecap foam, and other open questions.
 
 .. toctree::
@@ -18,6 +19,7 @@ the sea, the spectral reflectance of the whitecap foam, and other open questions
    glitter_roughness_waves
    sentinel2_swell_glint
    heavy_tailed_slopes
+   glint_adjacency
    whitecap_foam
    underwater_sun_glitter
    wave_focusing
