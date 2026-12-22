@@ -39,6 +39,12 @@ References
 .. [Monahan1980] Monahan, E. C. and O'Muircheartaigh, I. (1980). Optimal power-law
    description of oceanic whitecap coverage dependence on wind speed.
    *J. Phys. Oceanogr.*, 10, 2094-2099.
+.. [Callaghan2008] Callaghan, A., de Leeuw, G., Cohen, L. and O'Dowd, C. D. (2008). Relationship of oceanic
+   whitecap coverage to wind speed and wind history. *Geophys. Res. Lett.*, 35, L23609,
+   doi:10.1029/2008GL036165.
+.. [Salisbury2013] Salisbury, D. J., Anguelova, M. D. and Brooks, I. M. (2013). On the variability of whitecap
+   fraction using satellite-based observations. *J. Geophys. Res. Oceans*, 118, 6201-6222,
+   doi:10.1002/2013JC008797.
 '''
 from collections import namedtuple
 
@@ -59,25 +65,73 @@ WindRetrieval.flag.__doc__ = 'True when the measurements are not informative on 
 WindRetrieval.cost.__doc__ = 'Value of the cost function at the solution.'
 
 
-def whitecap_coverage(ws):
+#: whitecap coverage models of :func:`whitecap_coverage`
+COVERAGE_MODELS = ('monahan1980', 'monahan1980_rbf', 'callaghan2008', 'salisbury2013_10ghz', 'salisbury2013_37ghz')
+#: wind speed (m/s) where the two pieces of [Callaghan2008]_ are equal, in their overlap (9.25--11.25 m/s)
+CALLAGHAN2008_SWITCH = (3.70 * (3.18e-5 / 4.82e-6) ** (1 / 3) + 1.98) / ((3.18e-5 / 4.82e-6) ** (1 / 3) - 1)
+
+
+def whitecap_coverage(ws, model='monahan1980'):
     r'''
-    Fraction of the sea surface covered by whitecaps [Monahan1980]_.
+    Fraction of the sea surface covered by whitecaps, as a function of the 10 m wind speed :math:`U`.
 
-    .. math::
+    * ``'monahan1980'`` (default): ordinary least-squares fit of [Monahan1980]_ to the photographic data of Monahan
+      (1971) and Toba and Chaen (1973), the coverage of the ocean color atmospheric corrections (with the effective
+      foam reflectance 0.22, :mod:`coxmunk.foam`):
 
-        f_f = 2.95\times10^{-6}\, U^{3.52}
+      .. math::
+
+          f_f = 2.95\times10^{-6}\, U^{3.52}
+
+    * ``'monahan1980_rbf'``: robust biweight fit of the same paper, :math:`3.84\times10^{-6}\, U^{3.41}` (from 6 %
+      below to 15 % above the default between 3 and 20 m/s, equal at 11 m/s; highest wind of the data 16.6 m/s);
+    * ``'callaghan2008'``: total whitecap coverage (active and residual foam) of [Callaghan2008]_ from video images in
+      the North East Atlantic, :math:`3.18\times10^{-5} (U - 3.70)^3` for :math:`3.70 < U \le 11.25` and
+      :math:`4.82\times10^{-6} (U + 1.98)^3` for :math:`9.25 < U \le 23.09` m/s; the pieces overlap and are switched
+      where they are equal, 10.19 m/s (:data:`CALLAGHAN2008_SWITCH`); 0 below 3.70 m/s. It gives less foam than
+      [Monahan1980]_ at all winds: 8 % of it at 5 m/s, 81 % at 10 m/s, 58 % at 15 m/s;
+    * ``'salisbury2013_10ghz'`` and ``'salisbury2013_37ghz'``: whitecap fraction from the brightness temperature of
+      the WindSat radiometer at 10 and 37 GHz [Salisbury2013]_ (global, 2006, QuikSCAT wind),
+      :math:`4.6\times10^{-5}\, U^{2.26}` and :math:`3.97\times10^{-4}\, U^{1.59}` for :math:`2 < U \le 20` m/s.
+      The 10 GHz channel senses mostly the thick foam of the active breaking (stage A), the 37 GHz channel also the
+      thin residual foam (stage B). Both grow more slowly with the wind than the photographic fits: more foam than
+      ``'monahan1980'`` below 8.8 m/s (10 GHz) and 12.7 m/s (37 GHz), less above.
+
+    The coefficients are those printed in [Salisbury2013]_ (Eqs. 1, 2 and 10, in percent there), divided by 100.
+    The models differ most at low wind (at 5 m/s, from :math:`7\times10^{-5}` for ``'callaghan2008'`` to
+    :math:`5\times10^{-3}` for ``'salisbury2013_37ghz'``); the scatter of the measurements at a given wind is of the
+    order of the coverage itself [GordonWang1994]_, from the wave age, the fetch, the water temperature and the
+    surfactants [Salisbury2013]_. The effective reflectance 0.22 of [Koepke1984]_ goes with the photographic coverage
+    (``'monahan1980'``); the microwave fractions count foam of a different thickness and are not directly the optical
+    coverage.
 
     Parameters
     ----------
     ws : float or array_like
-        Wind speed :math:`U` (m/s).
+        Wind speed :math:`U` at 10 m (m/s).
+    model : str, optional
+        Coverage model, one of :data:`COVERAGE_MODELS`.
 
     Returns
     -------
     float or numpy.ndarray
         Whitecap coverage :math:`f_f` (between 0 and 1).
     '''
-    return np.clip(2.95e-6 * np.abs(ws) ** 3.52, 0, 1)
+    u = np.abs(np.asarray(ws, dtype=float))
+    if model == 'monahan1980':
+        f = 2.95e-6 * u ** 3.52
+    elif model == 'monahan1980_rbf':
+        f = 3.84e-6 * u ** 3.41
+    elif model == 'callaghan2008':
+        f = np.where(u <= CALLAGHAN2008_SWITCH, 3.18e-5 * np.clip(u - 3.70, 0, None) ** 3,
+                     4.82e-6 * (u + 1.98) ** 3)
+    elif model == 'salisbury2013_10ghz':
+        f = 4.6e-5 * u ** 2.26
+    elif model == 'salisbury2013_37ghz':
+        f = 3.97e-4 * u ** 1.59
+    else:
+        raise ValueError(f'unknown whitecap coverage model {model!r}, available: {COVERAGE_MODELS}')
+    return np.clip(f, 0, 1)[()]
 
 
 def _as_geometries(geometries):
@@ -88,7 +142,7 @@ def _as_geometries(geometries):
 
 
 def glint_whitecap(geometries, ws, wazi=0, stats='bh2006', shadow=True,
-                   T=1., td=1., foam_reflectance=None, m=1.334, wl=None, **stats_kwargs):
+                   T=1., td=1., foam_reflectance=None, m=1.334, wl=None, coverage='monahan1980', **stats_kwargs):
     r'''
     Sunglint plus whitecap Stokes vector for a set of viewing geometries.
 
@@ -122,6 +176,8 @@ def glint_whitecap(geometries, ws, wazi=0, stats='bh2006', shadow=True,
     wl : float or array_like, optional
         Wavelength (nm, scalar or one value per geometry), used only for the default foam reflectance; the
         refractive index ``m`` is not changed (see :func:`coxmunk.water.refractive_index`).
+    coverage : str, optional
+        Whitecap coverage model of :func:`whitecap_coverage` (default ``'monahan1980'``).
     **stats_kwargs
         Parameters of the statistics passed to :meth:`coxmunk.coxmunk.sunglint.sunglint` (``nu``,
         ``f_tail``, ``sigma2_tail``, ``sigma2_coef``, ``preset``).
@@ -136,7 +192,7 @@ def glint_whitecap(geometries, ws, wazi=0, stats='bh2006', shadow=True,
     ws = max(abs(ws), 1e-2)
     Sg = np.stack(sunglint(*geometries.T, m=m).sunglint(ws, wazi, stats=stats, shadow=shadow,
                                                         **stats_kwargs)[:3], axis=-1)   # all geometries in one call
-    ff = whitecap_coverage(ws)
+    ff = whitecap_coverage(ws, coverage)
     if foam_reflectance is None:
         foam_reflectance = 0.13 if wl is None else _foam_reflectance(wl)
     Rwc = np.reshape(foam_reflectance, (-1, 1)) if np.ndim(foam_reflectance) else foam_reflectance
@@ -194,7 +250,7 @@ def retrieve_wind_speed(observed, geometries, components=COMPONENTS, first_guess
         Upper limit (m/s) of the search for the uncertainty bounds.
     **kwargs
         Passed to :func:`glint_whitecap` (``wazi``, ``stats``, ``shadow``,
-        ``T``, ``td``, ``foam_reflectance``, ``m``, ``wl``, and the parameters of the statistics such as
+        ``T``, ``td``, ``foam_reflectance``, ``m``, ``wl``, ``coverage``, and the parameters of the statistics such as
         ``preset``).
 
     Returns
