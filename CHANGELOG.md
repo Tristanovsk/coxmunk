@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.12.0
+
+### Added
+- `wind.whitecap_coverage(ws, model=...)`: five coverage models, `COVERAGE_MODELS`, with the coefficients printed
+  by Salisbury et al. (2013, Eqs. 1, 2 and 10): `'monahan1980'` (default, unchanged: ordinary least-squares fit
+  2.95e-6 U^3.52), `'monahan1980_rbf'` (robust biweight fit 3.84e-6 U^3.41), `'callaghan2008'` (two cubic pieces,
+  switched at 10.19 m/s where they are equal, `CALLAGHAN2008_SWITCH`; nil below 3.70 m/s) and the WindSat
+  fractions `'salisbury2013_10ghz'` (4.6e-5 U^2.26) and `'salisbury2013_37ghz'` (3.97e-4 U^1.59).
+  `glint_whitecap(..., coverage=...)` and `retrieve_wind_speed(..., coverage=...)` select one.
+- Research notebook `whitecap_foam`: section "Coverage models" (the models agree within a factor of 2 from 10 to
+  15 m/s, and differ by a factor of 70 at 5 m/s).
+
 ## 1.11.0
 
 ### Added

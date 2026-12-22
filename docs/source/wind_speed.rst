@@ -51,6 +51,9 @@ whitecaps is given by the power law of [Monahan1980]_
 
    f_f = 2.95\times10^{-6}\, U^{3.52}
 
+(by default; ``whitecap_coverage(ws, model=...)`` also has the robust biweight fit of the same paper,
+[Callaghan2008]_ and the satellite fractions of [Salisbury2013]_, compared in the research notebook
+:doc:`tutorials/research/whitecap_foam`; ``glint_whitecap(..., coverage=...)`` selects one of them).
 The foam is assumed unpolarized, with an effective reflectance of 0.13 at 865 nm
 (by default, or :func:`~coxmunk.foam.foam_reflectance` at the wavelength ``wl``:
 0.22 in the visible [Koepke1984]_, decreasing in the near infrared and the SWIR
