@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Research notebook `glint_adjacency`: the sunglint reflected by the sea outside a pixel and scattered into the
+  view, with a single-scattering kernel (Rayleigh and Henyey-Greenstein aerosol). It comes from the Sun side of the
+  pixel, half of it from beyond 0.4 to 4 km; the slope statistics change it by 5 % at most; it exceeds the direct glint
+  beyond a glint angle of 40-60°; read as a slope density it is flat with the facet tilt, so it is not the heavy tail
+  of `heavy_tailed_slopes`. Also: a coast half-plane, the glint as a source of the radiative transfer (downwelling
+  light 0.3-7 % of the skylight), and a SMART-G check (`data/glint_adjacency_smartg.py`, output
+  `glint_adjacency_smartg.csv`): the kernel agrees within 1.6 % in single scattering; all orders multiply it by
+  1.7-2.6 at 490 nm and 1.05-1.18 at 2190 nm; polarization adds 13-22 % at 490 nm and less than 3 % in the SWIR.
+
 ## 1.12.0
 
 ### Added
