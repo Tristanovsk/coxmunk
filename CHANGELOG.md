@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- `coxmunk.sentinel2.TIME_OFFSETS`: acquisition time after B02 of the 13 MSI bands, ESA table of the inter-band
+  delays (Binet et al., 2022, Table 2): B08 0.264 s, B03 0.527, B10 0.851, B04 1.005, B05 1.269, B11 1.468,
+  B06 1.525, B07 1.790, B8A 2.055, B12 2.085, B01 2.314, B09 2.586.
+- `coxmunk.sentinel2.BANDS`: B01, B05, B06, B07 and B8A (central wavelength and E0 of the S2A L1C metadata, Lref
+  and SNR of Drusch et al. 2012, clear-water reflectance 0.015 in B01 and 0.0003 in B05), with their ozone
+  optical thickness in `Atmosphere` (300 DU, gasabs averaged over the band); `tau` of all bands from
+  `TIME_OFFSETS`. B09 and B10 (water vapour, cirrus) are not in `BANDS`: the atmosphere does not model them.
+
+### Changed
+- Research notebook `sentinel2_swell_glint`: keeps its six bands (B02, B03, B04, B08, B11, B12).
+
 ## 1.11.0
 
 ### Added

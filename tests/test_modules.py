@@ -171,3 +171,37 @@ def test_cross_spectrum_direction():
     assert out['direction'] == pytest.approx(90., abs=5.)
     assert out['c_ratio'] == pytest.approx(1., rel=0.05)
     assert out['ambiguity_removed'] == pytest.approx(1.)
+
+
+def test_sentinel2_time_offsets():
+    T = sentinel2.TIME_OFFSETS
+    assert len(T) == 13
+    # focal-plane order of the bands (ESA table, Binet et al. 2022, Table 2)
+    order = ['B02', 'B08', 'B03', 'B10', 'B04', 'B05', 'B11', 'B06', 'B07', 'B8A', 'B12', 'B01', 'B09']
+    assert sorted(T, key=T.get) == order
+    # pairwise delays of the table
+    for (a, b), dt in {('B06', 'B11'): 0.057, ('B07', 'B06'): 0.265, ('B8A', 'B07'): 0.265,
+                       ('B12', 'B8A'): 0.030, ('B01', 'B12'): 0.229, ('B09', 'B01'): 0.272}.items():
+        assert T[a] - T[b] == pytest.approx(dt, abs=1.5e-3)
+    assert {b: v['tau'] for b, v in sentinel2.BANDS.items()} == {b: T[b] for b in sentinel2.BANDS}
+    assert set(sentinel2.BANDS) == set(T) - {'B09', 'B10'}
+
+
+def test_sentinel2_all_bands():
+    '''Every band of BANDS has its ozone and runs through the atmosphere and the scene.'''
+    atm = sentinel2.Atmosphere(22., 110.)
+    toa = {b: float(atm.toa(b, 5., 280., 0.)) for b in sentinel2.BANDS}
+    assert all(0 < v < 0.3 for v in toa.values())
+    assert toa['B01'] > toa['B02'] > toa['B8A'] > toa['B12']          # Rayleigh + aerosol path
+    n, dx = 120, 5.
+    k1 = 2 * np.pi * np.fft.fftfreq(n, dx)
+    KE, KN = np.meshgrid(k1, k1)
+    sw = surface.SwellField(surface.jonswap_spectrum(KE, KN, 12., 250.), k1, 2., np.random.default_rng(1))
+    scene = sentinel2.Scene(sw, np.full((n, n), -10e3), dx, 22., 110., 5., 45., atm, rng=np.random.default_rng(2))
+    for b, shape in (('B01', 10), ('B05', 30), ('B8A', 30)):
+        rho, dn, sig = scene.simulate_band(b)
+        assert rho.shape == (shape, shape) and np.isfinite(rho).all() and (sig > 0).all()
+    # the glint of B8A is seen 2.055 s after B02, B12 only 0.03 s after B8A
+    msi = sentinel2.MSIGeometry()
+    t = {b: msi.view(1e3, b)[2] for b in ('B02', 'B8A', 'B12')}
+    assert t['B02'] - t['B8A'] == pytest.approx(2.055) and t['B8A'] - t['B12'] == pytest.approx(0.03)

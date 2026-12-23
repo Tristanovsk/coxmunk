@@ -26,20 +26,38 @@ import numpy as np
 from .surface import G, glint_reflectance
 from .water import refractive_index
 
+TIME_OFFSETS = {
+    'B02': 0.000, 'B08': 0.264, 'B03': 0.527, 'B10': 0.851, 'B04': 1.005, 'B05': 1.269, 'B11': 1.468,
+    'B06': 1.525, 'B07': 1.790, 'B8A': 2.055, 'B12': 2.085, 'B01': 2.314, 'B09': 2.586,
+}
+'''Acquisition time of each of the 13 bands after B02 (s): the ESA table of the inter-band time delays
+(Copernicus technical guide, as published by Binet et al., 2022, Table 2), in the order of the bands in the
+focal planes (B02, B08, B03, B10, B04, B05, B11, B06, B07, B8A, B12, B01, B09). Mean values over the field
+of view, time and satellites; the true delays vary by up to about 2 % along and across track (Binet et al.,
+2022). The ``tau`` of :data:`~coxmunk.sentinel2.BANDS` are these values.'''
+
 BANDS = {
     # band: wavelength (nm), resolution (m), solar irradiance E0 (W m-2 um-1), reference radiance
     # Lref (W m-2 sr-1 um-1) and SNR at Lref (requirements), time offset to B02 (s), water-leaving
     # reflectance of clear oceanic water
-    'B02': dict(wl=492, res=10, E0=1941.63, Lref=128.0, SNR=154, tau=0.000, rho_w=0.0120),
-    'B03': dict(wl=560, res=10, E0=1822.61, Lref=128.0, SNR=168, tau=0.527, rho_w=0.0050),
-    'B04': dict(wl=665, res=10, E0=1512.79, Lref=108.0, SNR=142, tau=1.005, rho_w=0.0008),
-    'B08': dict(wl=833, res=10, E0=1036.39, Lref=103.0, SNR=174, tau=0.264, rho_w=0.0),
-    'B11': dict(wl=1614, res=20, E0=245.59, Lref=4.0, SNR=100, tau=1.468, rho_w=0.0),
-    'B12': dict(wl=2202, res=20, E0=85.25, Lref=1.5, SNR=100, tau=2.085, rho_w=0.0),
+    'B01': dict(wl=443, res=60, E0=1884.69, Lref=129.0, SNR=129, tau=TIME_OFFSETS['B01'], rho_w=0.0150),
+    'B02': dict(wl=492, res=10, E0=1941.63, Lref=128.0, SNR=154, tau=TIME_OFFSETS['B02'], rho_w=0.0120),
+    'B03': dict(wl=560, res=10, E0=1822.61, Lref=128.0, SNR=168, tau=TIME_OFFSETS['B03'], rho_w=0.0050),
+    'B04': dict(wl=665, res=10, E0=1512.79, Lref=108.0, SNR=142, tau=TIME_OFFSETS['B04'], rho_w=0.0008),
+    'B05': dict(wl=704, res=20, E0=1424.64, Lref=74.5, SNR=117, tau=TIME_OFFSETS['B05'], rho_w=0.0003),
+    'B06': dict(wl=740, res=20, E0=1287.61, Lref=68.0, SNR=89, tau=TIME_OFFSETS['B06'], rho_w=0.0),
+    'B07': dict(wl=783, res=20, E0=1162.08, Lref=67.0, SNR=105, tau=TIME_OFFSETS['B07'], rho_w=0.0),
+    'B08': dict(wl=833, res=10, E0=1036.39, Lref=103.0, SNR=174, tau=TIME_OFFSETS['B08'], rho_w=0.0),
+    'B8A': dict(wl=865, res=20, E0=955.32, Lref=52.5, SNR=72, tau=TIME_OFFSETS['B8A'], rho_w=0.0),
+    'B11': dict(wl=1614, res=20, E0=245.59, Lref=4.0, SNR=100, tau=TIME_OFFSETS['B11'], rho_w=0.0),
+    'B12': dict(wl=2202, res=20, E0=85.25, Lref=1.5, SNR=100, tau=TIME_OFFSETS['B12'], rho_w=0.0),
 }
 '''Band constants: wavelength, resolution, solar irradiance, reference radiance and SNR, time offset to
 B02 and water-leaving reflectance of clear oceanic water. A band may also give the refractive index of the
-water ``m`` (see :func:`~coxmunk.sentinel2.band_index`).'''
+water ``m`` (see :func:`~coxmunk.sentinel2.band_index`). All the bands but the atmospheric B09 (water vapour)
+and B10 (cirrus), which the single-scattering atmosphere of :class:`~coxmunk.sentinel2.Atmosphere` does not
+model (their time offsets are in :data:`~coxmunk.sentinel2.TIME_OFFSETS`). B01, B05-B07 and B8A: central
+wavelength and E0 of the S2A L1C metadata, Lref and SNR of Drusch et al. (2012, Table 1).'''
 
 
 def band_index(band, bands=BANDS):
@@ -139,8 +157,10 @@ class Atmosphere:
     def __init__(self, sza, saa, taua550=0.08, angstrom=1.0, omega_a=0.95, g_a=0.7, tau_o3=None, bands=BANDS):
         self.sza, self.saa = sza, saa
         self.taua550, self.angstrom, self.omega_a, self.g_a = taua550, angstrom, omega_a, g_a
+        # 300 DU; B01, B05-B07, B8A: gasabs (REPTRAN) ozone optical thickness averaged over the band (S2A L1C limits)
         self.tau_o3 = tau_o3 if tau_o3 is not None else {
-            'B02': 0.007, 'B03': 0.031, 'B04': 0.016, 'B08': 0.001, 'B11': 0., 'B12': 0.}   # 300 DU
+            'B01': 0.001, 'B02': 0.007, 'B03': 0.031, 'B04': 0.016, 'B05': 0.007, 'B06': 0.004, 'B07': 0.002,
+            'B08': 0.001, 'B8A': 0.0004, 'B11': 0., 'B12': 0.}
         self.bands = bands
 
     def components(self, band, vza, vaa):
