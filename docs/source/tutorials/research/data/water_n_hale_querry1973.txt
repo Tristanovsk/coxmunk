@@ -1,0 +1,36 @@
+# Real refractive index n of liquid water at 25 degC, Hale, G. M. and Querry, M. R. (1973). Optical constants of water in the 200-nm to 200-um wavelength region. Appl. Opt. 12, 555-563.
+# Values from 0.39 to 2.51 um copied unchanged from the refractiveindex.info database (database/data/main/H2O/nk/Hale.yml,
+# public domain, CC0 1.0).
+# columns: wavelength (um), real refractive index n
+0.4 1.339
+0.425 1.338
+0.45 1.337
+0.475 1.336
+0.5 1.335
+0.525 1.334
+0.55 1.333
+0.575 1.333
+0.6 1.332
+0.625 1.332
+0.65 1.331
+0.675 1.331
+0.7 1.331
+0.725 1.33
+0.75 1.33
+0.775 1.33
+0.8 1.329
+0.825 1.329
+0.85 1.329
+0.875 1.328
+0.9 1.328
+0.925 1.328
+0.95 1.327
+0.975 1.327
+1 1.327
+1.2 1.324
+1.4 1.321
+1.6 1.317
+1.8 1.312
+2 1.306
+2.2 1.296
+2.4 1.279
