@@ -3,6 +3,13 @@
 ## Unreleased
 
 ### Added
+- `coxmunk.sentinel2.TIME_OFFSETS`: acquisition time after B02 of the 13 MSI bands, ESA table of the inter-band
+  delays (Binet et al., 2022, Table 2): B08 0.264 s, B03 0.527, B10 0.851, B04 1.005, B05 1.269, B11 1.468,
+  B06 1.525, B07 1.790, B8A 2.055, B12 2.085, B01 2.314, B09 2.586.
+- `coxmunk.sentinel2.BANDS`: B01, B05, B06, B07 and B8A (central wavelength and E0 of the S2A L1C metadata, Lref
+  and SNR of Drusch et al. 2012, clear-water reflectance 0.015 in B01 and 0.0003 in B05), with their ozone
+  optical thickness in `Atmosphere` (300 DU, gasabs averaged over the band); `tau` of all bands from
+  `TIME_OFFSETS`. B09 and B10 (water vapour, cirrus) are not in `BANDS`: the atmosphere does not model them.
 - Research notebook `glint_adjacency`: the sunglint reflected by the sea outside a pixel and scattered into the
   view, with a single-scattering kernel (Rayleigh and Henyey-Greenstein aerosol). It comes from the Sun side of the
   pixel, half of it from beyond 0.4 to 4 km; the slope statistics change it by 5 % at most; it exceeds the direct glint
@@ -20,6 +27,9 @@
   OSOAA at seven wavelengths from 443 to 2200 nm: within 1.2e-3 (95th percentile) in I, Q and U. Uncertainty budget
   per band: slope statistics and wind 12-100 % with the glint angle, index 1-4 %, transmittance 1-7 %, model 0.1 %.
   Data: `data/glint_spectral_osoaa.csv` and its extract script, index tables of refractiveindex.info (CC0).
+
+### Changed
+- Research notebook `sentinel2_swell_glint`: keeps its six bands (B02, B03, B04, B08, B11, B12).
 
 ## 1.12.0
 
