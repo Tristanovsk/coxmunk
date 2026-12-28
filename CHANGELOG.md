@@ -11,6 +11,15 @@
   light 0.3-7 % of the skylight), and a SMART-G check (`data/glint_adjacency_smartg.py`, output
   `glint_adjacency_smartg.csv`): the kernel agrees within 1.6 % in single scattering; all orders multiply it by
   1.7-2.6 at 490 nm and 1.05-1.18 at 2190 nm; polarization adds 13-22 % at 490 nm and less than 3 % in the SWIR.
+- Research notebook `glint_spectral_uncertainty`: the refractive index of water from 400 to 2500 nm
+  (`water.refractive_index`, `'harmel2018'`) against Hale and Querry (1973), Segelstein (1981), Kedenburg et al.
+  (2012) and Max and Chapados (2009): the models spread by 5e-4 at 665 nm to 6e-3 at 2200 nm, temperature (±5 °C)
+  and salinity (±2 PSU) change it by less than 5e-4. In the glint this makes 0.4 % (B04) to 3.6 % (B12); a lake has
+  3 % less glint than the sea, and the constant index 1.334 is off by -6 % (B01) to +21 % (B12). The ratio to the
+  glint at 2200 nm is uncertain by 3.6-4.1 %, temperature and salinity cancel. `sunglint` against the direct glint of
+  OSOAA at seven wavelengths from 443 to 2200 nm: within 1.2e-3 (95th percentile) in I, Q and U. Uncertainty budget
+  per band: slope statistics and wind 12-100 % with the glint angle, index 1-4 %, transmittance 1-7 %, model 0.1 %.
+  Data: `data/glint_spectral_osoaa.csv` and its extract script, index tables of refractiveindex.info (CC0).
 
 ## 1.12.0
 
