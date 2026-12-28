@@ -9,6 +9,25 @@ def test_no_tilt_unchanged():
     assert (g.sza, g.vza, g.azi, g.psi) == (g.sza_h, g.vza_h, g.azi_h, 0.)
 
 
+def test_flat_arrays_take_the_horizontal_path():
+    # arrays of angles broadcast the scalar tilt 0 to an array of zeros: still a flat sea, no change of frame
+    rng = np.random.default_rng(0)
+    sza, vza, azi = rng.uniform(0, 70, 50), rng.uniform(0, 70, 50), rng.uniform(0, 360, 50)
+    g = sunglint(sza, vza, azi)
+    assert g._flat
+    np.testing.assert_array_equal(g.azi, g.azi_h)
+    np.testing.assert_array_equal(g.psi, 0.)
+    np.testing.assert_array_equal(g.local_wind_azimuth(40.), 40.)
+    assert not sunglint(sza, vza, azi, tilt=np.where(azi < 180, 0., 5.))._flat
+    # the same glint as one geometry at a time, for a flat sea and for a sea tilted at some pixels only
+    for tilt in (0., np.where(azi < 180, 0., 5.)):
+        G = sunglint(sza, vza, azi, tilt=tilt, tilt_azi=30.).sunglint(7., wazi=40., wind_ref='global')
+        t = np.broadcast_to(tilt, sza.shape)
+        one = [sunglint(s, v, a, tilt=b, tilt_azi=30.).sunglint(7., wazi=40., wind_ref='global')
+               for s, v, a, b in zip(sza, vza, azi, t)]
+        np.testing.assert_allclose(np.array(G), np.array(one).T, rtol=1e-12, atol=1e-15)
+
+
 @pytest.mark.parametrize('tilt, tilt_azi, expected', [
     (10, 0, (30, 40, 180)),  # plane facing the Sun
     (10, 180, (50, 20, 180)),  # plane facing away from the Sun
