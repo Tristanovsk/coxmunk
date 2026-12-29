@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.13.0
 
 ### Added
 - `coxmunk.chunks.chunked(func, *maps, size=CHUNK_SIZE, **kwargs)` (also `coxmunk.chunked`): runs a vectorized
