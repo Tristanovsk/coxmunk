@@ -184,3 +184,43 @@ def test_invalid_options():
         sunglint(30, 30, 180).sunglint(5, wind_ref='north')
     with pytest.raises(ValueError):
         sunglint(30, 30, 180, pol_ref='sun')
+    with pytest.raises(ValueError):
+        sunglint(30, 30, 180).intensity(5, stats='gauss')
+    with pytest.raises(ValueError):
+        sunglint(30, 30, 180).intensity(5, wind_ref='north')
+
+
+@pytest.mark.parametrize('tilt', [0., 8.])
+@pytest.mark.parametrize('member', [dict(stats='cm_iso'), dict(stats='cm_dir'), dict(stats='bh2006'),
+                                    dict(stats='cm_iso_t', nu=5.), dict(stats='cm_iso_mix'),
+                                    dict(preset='s2_aeronet_2026'), dict(stats=slopes.Compound(0.2))])
+def test_intensity_equals_sunglint(member, tilt):
+    rng = np.random.default_rng(3)
+    n = 300
+    # zenith angles up to 89 deg: the tilted plane hides part of them (glint 0)
+    sza, vza, azi = rng.uniform(0, 89, n), rng.uniform(0, 89, n), rng.uniform(0, 360, n)
+    ws, wazi = rng.uniform(0.5, 14, n), rng.uniform(0, 360, n)
+    g = sunglint(sza, vza, azi, tilt=tilt, tilt_azi=30.)
+    for shadow in (True, False):
+        for wind_ref in ('local', 'global'):
+            kw = dict(wazi=wazi, shadow=shadow, wind_ref=wind_ref, **member)
+            ref = g.sunglint(ws, **kw)[0]
+            I = g.intensity(ws, **kw)
+            assert I.shape == ref.shape
+            np.testing.assert_array_equal(I == 0, ref == 0)
+            np.testing.assert_allclose(I, ref, rtol=1e-13, atol=ATOL)  # ATOL: subnormal glint
+    # one geometry, and a geometry hidden below the plane
+    assert isinstance(sunglint(30., 20., 160.).intensity(5., **member), np.float64)
+    np.testing.assert_allclose(sunglint(30., 20., 160.).intensity(5., **member),
+                               sunglint(30., 20., 160.).sunglint(5., **member)[0], rtol=1e-13)
+    hidden = sunglint(30., 85., 180., tilt=20., tilt_azi=0.)
+    assert not hidden.visible and hidden.intensity(5., **member) == 0.
+
+
+def test_intensity_terms_follow_the_refractive_index():
+    g = sunglint(np.array([20., 40.]), np.array([10., 30.]), np.array([170., 150.]))
+    I1 = g.intensity(5.)
+    assert g.intensity(5.) is not I1 and np.array_equal(g.intensity(5.), I1)
+    g.m = 1.40  # the kept Fresnel terms must be recomputed
+    np.testing.assert_allclose(g.intensity(5.), g.sunglint(5.)[0], rtol=1e-13)
+    assert not np.allclose(g.intensity(5.), I1)
