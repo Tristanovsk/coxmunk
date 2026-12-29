@@ -544,13 +544,7 @@ class sunglint:
             # For an unpolarized Sun only the first column of L2 Rf L1 is needed; L1 (incident
             # side) leaves it unchanged, L2 rotates it by 2 (pi - sigma2), sigma2 being the angle
             # at the viewing direction between the meridian and the scattering planes.
-            rotate = (sinv != 0) & (sin0 != 0) & (scat != 0)
-            cos_sigma2 = np.clip((mu0 + muv * np.cos(scat)) / (sinv * np.sin(scat)), -1, 1)
-            sigma2_v = np.arccos(cos_sigma2)
-            sigma2_v = _where(np.sin(azi) > 0, -sigma2_v, sigma2_v)
-            R21_rot = np.cos(2 * (np.pi - sigma2_v)) * R21
-            R31_rot = -np.sin(2. * (np.pi - sigma2_v)) * R21
-            R21, R31 = _where(rotate, R21_rot, R21), _where(rotate, R31_rot, 0. * R21)
+            R21, R31 = self._meridian_rotation(R21, muv, sinv, scat)
             R41 = 0. * R11
 
             SH = self._shadowing(s_up2, s_cr2, wazi) if shadow else 1.
@@ -568,12 +562,7 @@ class sunglint:
             Uglint = R31 * Pdist
             Vglint = R41 * Pdist
 
-            if self.pol_ref == 'global' and not self._flat:
-                # Stokes vector from the local to the horizontal meridian plane (psi = 0 on a flat sea)
-                psi = self.psi
-                c2, s2 = np.cos(2 * psi), np.sin(2 * psi)
-                Q_g, U_g = c2 * Qglint + s2 * Uglint, -s2 * Qglint + c2 * Uglint
-                Qglint, Uglint = _where(psi != 0, Q_g, Qglint), _where(psi != 0, U_g, Uglint)
+            Qglint, Uglint = self._to_global(Qglint, Uglint)
 
         if slope == "check":
             out, hidden = [R11, R21, R31, R41, Pdist_, np.cos(thetaN), SH], np.nan
@@ -582,6 +571,26 @@ class sunglint:
         else:
             out, hidden = [Iglint, Qglint, Uglint, Vglint], 0.
         return self._mask(out, hidden, scalar)
+
+    def _meridian_rotation(self, R21, muv, sinv, scat):
+        '''Second and third Fresnel terms (R_21, R_31) of the first column of L(pi - sigma_2) R_F L(-sigma_1).'''
+        rotate = (sinv != 0) & (self.sin0 != 0) & (scat != 0)
+        cos_sigma2 = np.clip((self.mu0 + muv * np.cos(scat)) / (sinv * np.sin(scat)), -1, 1)
+        sigma2_v = np.arccos(cos_sigma2)
+        sigma2_v = _where(np.sin(self.azi) > 0, -sigma2_v, sigma2_v)
+        R21_rot = np.cos(2 * (np.pi - sigma2_v)) * R21
+        R31_rot = -np.sin(2. * (np.pi - sigma2_v)) * R21
+        return _where(rotate, R21_rot, R21), _where(rotate, R31_rot, 0. * R21)
+
+    def _to_global(self, Q, U):
+        '''Q and U from the local to the horizontal meridian plane when ``pol_ref='global'`` (psi = 0 on a flat
+        sea: unchanged).'''
+        if self.pol_ref == 'global' and not self._flat:
+            psi = self.psi
+            c2, s2 = np.cos(2 * psi), np.sin(2 * psi)
+            Q_g, U_g = c2 * Q + s2 * U, -s2 * Q + c2 * U
+            Q, U = _where(psi != 0, Q_g, Q), _where(psi != 0, U_g, U)
+        return Q, U
 
     def intensity(self, ws, wazi=0, stats='cm_dir', shadow=True, nu=7., f_tail=0.05, sigma2_tail=0.12,
                   sigma2_coef=(3e-3, 512e-5), wind_ref='local', preset=None):
@@ -601,6 +610,13 @@ class sunglint:
         float or numpy.ndarray
             :math:`I`, the glint reflectance, 0 where the Sun or the sensor is below the reference plane.
         '''
+        return self._kept_glint(ws, wazi, stats, shadow, nu, f_tail, sigma2_tail, sigma2_coef, wind_ref, preset)[0]
+
+    def _kept_glint(self, ws, wazi=0, stats='cm_dir', shadow=True, nu=7., f_tail=0.05, sigma2_tail=0.12,
+                    sigma2_coef=(3e-3, 512e-5), wind_ref='local', preset=None, polarized=False):
+        ''':meth:`intensity`, and with ``polarized`` ``[I, Q, U]`` (:meth:`sunglint` to rounding), from the
+        kept geometry terms: Q and U are I times the ratios Q/I and U/I of the geometry, kept too (16 more
+        bytes per geometry). Used by the wind retrieval (:func:`coxmunk.wind.retrieve_wind_speed`).'''
         stats, nu, f_tail, sigma2_tail, sigma2_coef = self._resolve_stats(
             stats, nu, f_tail, sigma2_tail, sigma2_coef, preset, wind_ref)
         ws = np.asarray(ws, dtype=float)
@@ -615,15 +631,43 @@ class sunglint:
                 ws, wazi, zx, zy, tan2, stats, nu, f_tail, sigma2_tail, sigma2_coef)
             SH = self._shadowing(s_up2, s_cr2, wazi) if shadow else 1.
             I = SH * Pdist_ * fresnel_geom
-        return self._mask([I], 0., scalar)[0]
+            if polarized:
+                q, u = self._polarization_terms()
+                return self._mask([I, I * q, I * u], 0., scalar)
+        return self._mask([I], 0., scalar)
+
+    def _kept(self, name):
+        '''Terms ``name`` kept by :meth:`_intensity_terms` or :meth:`_polarization_terms`, if they still belong
+        to the current refractive index, angles and polarization frame.'''
+        key = (self.m, self.sza, self.vza, self.azi, self.pol_ref)
+        cache = getattr(self, name, None)
+        if cache is not None and all(a is b for a, b in zip(cache[0], key)):
+            return key, cache[1]
+        return key, None
+
+    def _polarization_terms(self):
+        '''Ratios Q/I and U/I of the glint, which depend only on the geometry (Fresnel matrix, rotation into the
+        meridian plane, and into the horizontal frame with ``pol_ref='global'``).'''
+        key, terms = self._kept('_pterms')
+        if terms is not None:
+            return terms
+        with np.errstate(all='ignore'):
+            muv = np.cos(self.vza)
+            sinv = np.sin(self.vza)
+            scat = self.scat_angle()
+            rl, rr = self._fresnel_amplitudes((np.pi - scat) / 2)
+            R11 = 0.5 * (rl ** 2 + rr ** 2)
+            R21, R31 = self._meridian_rotation(0.5 * (rl ** 2 - rr ** 2), muv, sinv, scat)
+            terms = self._to_global(R21 / R11, R31 / R11)
+        self._pterms = (key, terms)
+        return terms
 
     def _intensity_terms(self):
         '''Geometry terms of :meth:`intensity`: slopes z_x, z_y, tan^2(theta_n) and
         R_11 pi / (4 mu_s mu_v cos^4 theta_n), kept with the objects they come from.'''
-        key = (self.m, self.sza, self.vza, self.azi)
-        cache = getattr(self, '_iterms', None)
-        if cache is not None and all(a is b for a, b in zip(cache[0], key)):
-            return cache[1]
+        key, terms = self._kept('_iterms')
+        if terms is not None:
+            return terms
         with np.errstate(all='ignore'):
             muv = np.cos(self.vza)
             sinv = np.sin(self.vza)

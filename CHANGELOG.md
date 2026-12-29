@@ -39,6 +39,11 @@
   Results bit-identical.
 - `uncertainty.glint_uncertainty` uses `sunglint.intensity`: 3.5-4 times faster (4 instead of 15-17 us per pixel)
   and a third less memory at peak; the results change by rounding (below 3e-15).
+- `wind.retrieve_wind_speed` sets the geometry up once for all the evaluations of the cost function, and keeps
+  its terms from one wind to the next (as `sunglint.intensity`, and for Q and U the ratios Q/I and U/I); with
+  `components=('I',)` it computes the intensity alone. 1.7-2 times faster (e.g. 30 instead of 55 ms for 4
+  directions, 60 instead of 110 ms for 200); the solution changes within the tolerance of the solver (below
+  2e-7 m/s). `glint_whitecap` is unchanged (bit-identical).
 
 ## 1.12.0
 
