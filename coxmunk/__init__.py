@@ -3,8 +3,10 @@ __version__ = '1.12.0'
 
 from .coxmunk import sunglint
 from .wind import whitecap_coverage, glint_whitecap, retrieve_wind_speed, glint_directions
+from .chunks import chunked
 
-__all__ = ['sunglint', 'plot', 'whitecap_coverage', 'glint_whitecap', 'retrieve_wind_speed', 'glint_directions']
+__all__ = ['sunglint', 'plot', 'whitecap_coverage', 'glint_whitecap', 'retrieve_wind_speed', 'glint_directions',
+           'chunked']
 
 
 def _cli():
