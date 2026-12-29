@@ -37,6 +37,23 @@ def test_retrieval_noisy():
     assert 0 < res.sigma < 1
 
 
+@pytest.mark.parametrize('components', [('I', 'Q', 'U'), ('I',), ('Q', 'U')])
+def test_retrieval_with_kept_geometry_equals_glint_whitecap(components):
+    # the retrieval sets the geometry up once (kept terms): same solution as the cost function written with
+    # glint_whitecap, which builds it at every call
+    from scipy import optimize
+    rng = np.random.default_rng(1)
+    obs = glint_whitecap(GEOM, 6., T=0.8, td=0.9, wl=865.)
+    obs = obs + rng.normal(0, 4e-4, obs.shape)
+    idx = [('I', 'Q', 'U').index(c) for c in components]
+    res = retrieve_wind_speed(obs, GEOM, components=components, T=0.8, td=0.9, wl=865.)
+    ref = optimize.least_squares(
+        lambda x: (glint_whitecap(GEOM, x[0], T=0.8, td=0.9, wl=865.)[:, idx] - obs[:, idx]).ravel(),
+        [res.ws], method='lm')
+    assert res.ws == pytest.approx(abs(ref.x[0]), abs=1e-6)
+    assert res.cost == pytest.approx(2 * ref.cost, rel=1e-9)
+
+
 def test_glint_directions():
     flags = glint_directions(GEOM, 5.)
     # directions on the Sun side of the track are free of sunglint

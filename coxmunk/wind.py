@@ -187,19 +187,38 @@ def glint_whitecap(geometries, ws, wazi=0, stats='bh2006', shadow=True,
     numpy.ndarray
         Stokes parameters :math:`[I, Q, U]` in reflectance units, shape ``(N, 3)``.
     '''
+    return _forward_model(geometries, wazi=wazi, stats=stats, shadow=shadow, T=T, td=td,
+                          foam_reflectance=foam_reflectance, m=m, wl=wl, coverage=coverage, **stats_kwargs)(ws)
+
+
+def _forward_model(geometries, kept=False, intensity=False, wazi=0, stats='bh2006', shadow=True, T=1., td=1.,
+                   foam_reflectance=None, m=1.334, wl=None, coverage='monahan1980', **stats_kwargs):
+    ''':func:`glint_whitecap` as a function of the wind speed alone, with the geometry (the
+    :class:`~coxmunk.coxmunk.sunglint` object), the foam reflectance and the transmittances set up once. With
+    ``kept``, for the repeated calls of :func:`retrieve_wind_speed`, the terms of the geometry are also kept from
+    one wind to the next (:meth:`~coxmunk.coxmunk.sunglint.intensity`; equal to :meth:`sunglint` to rounding),
+    and with ``intensity`` only the column :math:`I` is computed (shape ``(N, 1)``).'''
     geometries = _as_geometries(geometries)
-    # floor avoids null slope variances for some statistics at ws = 0
-    ws = max(abs(ws), 1e-2)
-    Sg = np.stack(sunglint(*geometries.T, m=m).sunglint(ws, wazi, stats=stats, shadow=shadow,
-                                                        **stats_kwargs)[:3], axis=-1)   # all geometries in one call
-    ff = whitecap_coverage(ws, coverage)
+    g = sunglint(*geometries.T, m=m)   # all geometries in one call
     if foam_reflectance is None:
         foam_reflectance = 0.13 if wl is None else _foam_reflectance(wl)
     Rwc = np.reshape(foam_reflectance, (-1, 1)) if np.ndim(foam_reflectance) else foam_reflectance
-    Swc = Rwc * np.array([1., 0., 0.])
+    intensity = kept and intensity
+    Swc = Rwc * (np.array([1.]) if intensity else np.array([1., 0., 0.]))
     T = np.reshape(T, (-1, 1)) if np.ndim(T) else T
     td = np.reshape(td, (-1, 1)) if np.ndim(td) else td
-    return (1 - ff) * T * Sg + ff * td * Swc
+
+    def model(ws):
+        # floor avoids null slope variances for some statistics at ws = 0
+        ws = max(abs(ws), 1e-2)
+        if kept:
+            Sg = np.stack(g._kept_glint(ws, wazi, stats=stats, shadow=shadow, polarized=not intensity,
+                                        **stats_kwargs), axis=-1)
+        else:
+            Sg = np.stack(g.sunglint(ws, wazi, stats=stats, shadow=shadow, **stats_kwargs)[:3], axis=-1)
+        ff = whitecap_coverage(ws, coverage)
+        return (1 - ff) * T * Sg + ff * td * Swc
+    return model
 
 
 def retrieve_wind_speed(observed, geometries, components=COMPONENTS, first_guesses=(1., 6., 12.),
@@ -271,9 +290,13 @@ def retrieve_wind_speed(observed, geometries, components=COMPONENTS, first_guess
     observed = np.atleast_2d(np.asarray(observed, dtype=float))
     idx = [COMPONENTS.index(c) for c in components]
     obs = observed[:, idx].ravel()
+    # geometry set up once for all the evaluations of the cost function; intensity alone when only I is used
+    intensity = idx == [0] * len(idx)
+    model = _forward_model(geometries, kept=True, intensity=intensity, **kwargs)
+    cols = [0] * len(idx) if intensity else idx
 
     def residuals(x):
-        return glint_whitecap(geometries, x[0], **kwargs)[:, idx].ravel() - obs
+        return model(x[0])[:, cols].ravel() - obs
 
     def cost(x):
         return np.sum(residuals([x]) ** 2)

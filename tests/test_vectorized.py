@@ -217,6 +217,27 @@ def test_intensity_equals_sunglint(member, tilt):
     assert not hidden.visible and hidden.intensity(5., **member) == 0.
 
 
+@pytest.mark.parametrize('pol_ref', ['global', 'local'])
+@pytest.mark.parametrize('tilt', [0., 8.])
+def test_kept_polarized_glint_equals_sunglint(tilt, pol_ref):
+    # I, Q, U from the kept geometry terms (wind retrieval) against sunglint, Q and U relative to I
+    rng = np.random.default_rng(4)
+    n = 300
+    sza, vza, azi = rng.uniform(0, 89, n), rng.uniform(0, 89, n), rng.uniform(0, 360, n)
+    g = sunglint(sza, vza, azi, tilt=np.where(azi < 180, 0., tilt), tilt_azi=30., pol_ref=pol_ref)
+    for member in (dict(stats='bh2006'), dict(stats='cm_iso_mix')):
+        for ws in (2., 9.):
+            ref = np.array(g.sunglint(ws, wazi=40., **member)[:3])
+            K = np.array(g._kept_glint(ws, wazi=40., polarized=True, **member))
+            assert K.shape == ref.shape
+            np.testing.assert_array_equal(K == 0, ref == 0)
+            np.testing.assert_allclose(K, ref, rtol=0, atol=1e-13 * ref[0].max())
+            np.testing.assert_allclose(K[0], ref[0], rtol=1e-13, atol=ATOL)
+    g.pol_ref = 'local' if pol_ref == 'global' else 'global'  # kept ratios follow the polarization frame
+    np.testing.assert_allclose(g._kept_glint(5., polarized=True)[1], g.sunglint(5.)[1], rtol=0,
+                               atol=1e-13 * g.sunglint(5.)[0].max())
+
+
 def test_intensity_terms_follow_the_refractive_index():
     g = sunglint(np.array([20., 40.]), np.array([10., 30.]), np.array([170., 150.]))
     I1 = g.intensity(5.)
