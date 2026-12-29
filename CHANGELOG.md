@@ -3,6 +3,11 @@
 ## Unreleased
 
 ### Added
+- `coxmunk.chunks.chunked(func, *maps, size=CHUNK_SIZE, **kwargs)` (also `coxmunk.chunked`): runs a vectorized
+  function (`sunglint`, `glint_uncertainty`, `glint_whitecap`...) on pieces of large maps and puts the outputs
+  back together (arrays, tuples, lists, named tuples, trailing dimensions), with the same results as one call.
+  On a million pixels the peak memory goes from about 300 to 110-120 bytes per pixel (mostly the outputs) with
+  the default pieces of 2**18 pixels (about 80 MB), at the same speed or faster.
 - `sunglint.intensity(ws, ...)`: the intensity of the glint, `sunglint(...)[0]` to rounding (below 1e-15), with the
   same arguments but `slope`. It keeps the terms of the geometry (Fresnel reflectance, facet tilt, slopes;
   32 bytes per geometry) for the next calls and skips the polarization: each call costs a quarter of `sunglint`.
