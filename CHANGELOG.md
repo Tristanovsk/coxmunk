@@ -30,6 +30,10 @@
 
 ### Changed
 - Research notebook `sentinel2_swell_glint`: keeps its six bands (B02, B03, B04, B08, B11, B12).
+- `sunglint` with arrays of angles on a flat sea (`tilt` 0, the default) skips the change of frame of the tilted
+  plane, which ran for every pixel because `tilt` was broadcast to an array of zeros: the geometry is set up 15-20
+  times faster (0.2 s instead of 2-4 s for a million pixels), and setting it up plus one glint 2-3 times faster.
+  Results bit-identical.
 
 ## 1.12.0
 

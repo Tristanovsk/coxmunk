@@ -145,6 +145,8 @@ class sunglint:
         self.azi_h = azi * degrad
         self.tilt = tilt * degrad
         self.tilt_azi = tilt_azi * degrad
+        # horizontal reference plane everywhere (the usual case): no change of frame
+        self._flat = not np.any(self.tilt)
 
         # angles relative to the mean (reference) plane of the sea surface
         sza_l, vza_l, azi_l, self.psi = self.local_geometry(
@@ -177,6 +179,8 @@ class sunglint:
     def _local_wind_azimuth(self, wazi):
         '''Azimuth (rad) of a horizontal wind direction `wazi` (rad, from the Sun azimuth) once projected
         in the tilted plane, counted from the local Sun azimuth.'''
+        if self._flat:
+            return np.broadcast_to(wazi, np.broadcast_shapes(np.shape(self.tilt), np.shape(wazi)))[()]
         wx, wy, wz = self._to_plane(np.cos(wazi), np.sin(wazi), 0. * wazi, self.tilt, self.tilt_azi)
         sx, sy, _ = self._to_plane(np.sin(self.sza_h), 0. * self.sza_h, np.cos(self.sza_h),
                                    self.tilt, self.tilt_azi)
@@ -233,8 +237,9 @@ class sunglint:
         tuple
             ``(sza', vza', azi', psi)`` in rad; ``azi'`` is in :math:`[0, 2\pi)`.
         '''
-        if np.ndim(tilt) == 0 and tilt == 0:  # horizontal plane: nothing to do
-            shape = np.broadcast_shapes(np.shape(sza), np.shape(vza), np.shape(azi), np.shape(tilt_azi))
+        if not np.any(tilt):  # horizontal plane everywhere (scalar or array of zeros): nothing to do
+            shape = np.broadcast_shapes(np.shape(sza), np.shape(vza), np.shape(azi), np.shape(tilt),
+                                        np.shape(tilt_azi))
             if shape == ():
                 return sza, vza, azi, 0.
             return tuple(np.broadcast_to(np.asarray(a, dtype=float), shape) for a in (sza, vza, azi)) + (
@@ -644,8 +649,8 @@ class sunglint:
             Uglint = R31 * Pdist
             Vglint = R41 * Pdist
 
-            if self.pol_ref == 'global':
-                # Stokes vector from the local to the horizontal meridian plane
+            if self.pol_ref == 'global' and not self._flat:
+                # Stokes vector from the local to the horizontal meridian plane (psi = 0 on a flat sea)
                 psi = self.psi
                 c2, s2 = np.cos(2 * psi), np.sin(2 * psi)
                 Q_g, U_g = c2 * Qglint + s2 * Uglint, -s2 * Qglint + c2 * Uglint
