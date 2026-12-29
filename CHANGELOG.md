@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### Added
+- `sunglint.intensity(ws, ...)`: the intensity of the glint, `sunglint(...)[0]` to rounding (below 1e-15), with the
+  same arguments but `slope`. It keeps the terms of the geometry (Fresnel reflectance, facet tilt, slopes;
+  32 bytes per geometry) for the next calls and skips the polarization: each call costs a quarter of `sunglint`.
 - `coxmunk.sentinel2.TIME_OFFSETS`: acquisition time after B02 of the 13 MSI bands, ESA table of the inter-band
   delays (Binet et al., 2022, Table 2): B08 0.264 s, B03 0.527, B10 0.851, B04 1.005, B05 1.269, B11 1.468,
   B06 1.525, B07 1.790, B8A 2.055, B12 2.085, B01 2.314, B09 2.586.
@@ -34,6 +37,8 @@
   plane, which ran for every pixel because `tilt` was broadcast to an array of zeros: the geometry is set up 15-20
   times faster (0.2 s instead of 2-4 s for a million pixels), and setting it up plus one glint 2-3 times faster.
   Results bit-identical.
+- `uncertainty.glint_uncertainty` uses `sunglint.intensity`: 3.5-4 times faster (4 instead of 15-17 us per pixel)
+  and a third less memory at peak; the results change by rounding (below 3e-15).
 
 ## 1.12.0
 

@@ -505,22 +505,8 @@ class sunglint:
               the first column of the rotated Fresnel matrix, the slope
               probability density, the facet tilt cosine and the shadowing factor.
         '''
-        if preset is not None:
-            from .slopes import PRESETS
-            if preset not in PRESETS:
-                raise ValueError(f'unknown preset {preset!r}, available: {sorted(PRESETS)}')
-            p = PRESETS[preset]
-            stats = p['stats']
-            nu, f_tail = p.get('nu', nu), p.get('f_tail', f_tail)
-            sigma2_tail, sigma2_coef = p.get('sigma2_tail', sigma2_tail), p.get('sigma2_coef', sigma2_coef)
-        custom = not isinstance(stats, str)
-        if custom and not (hasattr(stats, 'pdf') and hasattr(stats, 'variances')):
-            raise ValueError('stats must be a name or a slope statistics object with pdf() and variances() '
-                             '(see coxmunk.slopes)')
-        if not custom and stats not in ('cm_iso', 'cm_iso_t', 'cm_iso_mix', 'cm_dir', 'bh2006'):
-            raise ValueError(f'unknown slope statistics {stats!r}')
-        if wind_ref not in ('local', 'global'):
-            raise ValueError(f"wind_ref must be 'local' or 'global', not {wind_ref!r}")
+        stats, nu, f_tail, sigma2_tail, sigma2_coef = self._resolve_stats(
+            stats, nu, f_tail, sigma2_tail, sigma2_coef, preset, wind_ref)
 
         ws = np.asarray(ws, dtype=float)
         wazi = np.asarray(wazi, dtype=float) * np.pi / 180.
@@ -530,7 +516,6 @@ class sunglint:
         sza = self.sza
         vza = self.vza
         azi = self.azi
-        visible = self.visible
         scalar = np.ndim(sza) == 0 and ws.ndim == 0 and np.ndim(wazi) == 0
 
         with np.errstate(all='ignore'):  # NaN/inf in the hidden geometries are masked below
@@ -548,69 +533,10 @@ class sunglint:
             R11 = 0.5 * (rl ** 2 + rr ** 2)
             R21 = 0.5 * (rl ** 2 - rr ** 2)
 
-            if custom:  # statistics object (coxmunk.slopes): variances for the shadowing
-                s_up2, s_cr2 = stats.variances(ws)
-            elif stats in ('cm_iso', 'cm_iso_t', 'cm_iso_mix'):  # isotropic statistics
-                sigma2 = sigma2_coef[0] + sigma2_coef[1] * ws
-                # mean square slope of the distribution, for the shadowing
-                sigma2_sh = (1 - f_tail) * sigma2 + f_tail * sigma2_tail if stats == 'cm_iso_mix' else sigma2
-                s_cr2 = sigma2_sh / 2
-                s_up2 = sigma2_sh / 2
-            elif stats == 'cm_dir':  # historical values from directional COX MUNK
-                s_cr2 = 0.003 + 1.92e-3 * ws
-                s_up2 = 3.16e-3 * ws
-                c21 = 0.01 - 8.6e-3 * ws
-                c03 = 0.04 - 33.e-3 * ws
-                c40, c22, c04 = 0.40, 0.12, 0.23
-            else:  # 'bh2006', from Breon Henriot 2006 JGR
-                s_cr2 = 3e-3 + 1.85e-3 * ws
-                s_up2 = 1e-3 + 3.16e-3 * ws
-                c21 = -9e-4 * ws ** 2
-                c03 = -0.45 / (1 + np.exp(7. - ws))
-                c40, c22, c04 = 0.30, 0.12, 0.4
-
             zx = -1 * (sinv * muazi + sin0) / (mu0 + muv)
             zy = -1 * (sinv * sinazi) / (mu0 + muv)
-
-            if custom:
-                z_up = np.cos(wazi) * zx + np.sin(wazi) * zy
-                z_cr = -np.sin(wazi) * zx + np.cos(wazi) * zy
-                Pdist_ = stats.pdf(z_up, z_cr, ws)
-            elif stats == 'cm_iso':
-                Pdist_ = 1. / (np.pi * sigma2) * np.exp(- np.tan(thetaN) ** 2 / sigma2)
-                z_up, z_cr = zx, zy
-            elif stats == 'cm_iso_t':
-                # 2-D Student t, scale s2 per axis, variance s2 nu / (nu - 2) = sigma2 / 2 per axis
-                s2 = sigma2 * (nu - 2) / (2 * nu)
-                Pdist_ = 1. / (2 * np.pi * s2) * (1 + np.tan(thetaN) ** 2 / (nu * s2)) ** (-(nu + 2) / 2)
-                z_up, z_cr = zx, zy
-            elif stats == 'cm_iso_mix':
-                # Gaussian core plus a fraction f_tail of wide slopes (steep facets)
-                t2 = np.tan(thetaN) ** 2
-                Pdist_ = ((1 - f_tail) / (np.pi * sigma2) * np.exp(-t2 / sigma2) +
-                          f_tail / (np.pi * sigma2_tail) * np.exp(-t2 / sigma2_tail))
-                z_up, z_cr = zx, zy
-            else:
-                # rotation of the slopes into the wind frame (upwind, crosswind)
-                z_up = np.cos(wazi) * zx + np.sin(wazi) * zy
-                z_cr = -np.sin(wazi) * zx + np.cos(wazi) * zy
-                # Gram-Charlier expansion, convention of Munk (2009), his Eq. 2: xi = z_up / s_up, slope along the
-                # downwind direction (Munk's x), eta crosswind; the coefficients
-                # are in the convention of Cox and Munk and Breon and Henriot (first index: crosswind), hence
-                # c12 = -c21, c30 = -c03 and the upwind peakedness c04 on xi, the crosswind c40 on eta (Munk 2009,
-                # Eq. 9: c40 = 0.4, c04 = 0.3 for BH)
-                s_cr, s_up = np.sqrt(s_cr2), np.sqrt(s_up2)
-                eta = z_cr / s_cr
-                xi = z_up / s_up
-                c12 = -c21
-                c30 = -c03
-                Pdist_ = np.exp(-(xi ** 2 + eta ** 2) / 2) / (2. * np.pi * s_cr * s_up) * \
-                         (1. +
-                          c12 * xi * (1 - eta ** 2) / 2 +
-                          c30 * xi * (3 - xi ** 2) / 6. +
-                          c04 * (3 - 6 * xi ** 2 + xi ** 4) / 24. +
-                          c22 * (1 - xi ** 2) * (1 - eta ** 2) / 4. +
-                          c40 * (3 - 6. * eta ** 2 + eta ** 4) / 24.)
+            Pdist_, s_up2, s_cr2, z_up, z_cr = self._slope_pdf(
+                ws, wazi, zx, zy, np.tan(thetaN) ** 2, stats, nu, f_tail, sigma2_tail, sigma2_coef)
 
             # ---------------------------------------------------------------------*
             #                    Rotation in the reference plane
@@ -627,14 +553,7 @@ class sunglint:
             R21, R31 = _where(rotate, R21_rot, R21), _where(rotate, R31_rot, 0. * R21)
             R41 = 0. * R11
 
-            if shadow:
-                # azimuths of the Sun (0) and viewing (azi) directions relative to the upwind axis,
-                # consistent with the rotation used for z_up and z_cr
-                Ls = self.Lambda(s_up2, s_cr2, np.cos(wazi) ** 2, sza)
-                Lr = self.Lambda(s_up2, s_cr2, np.cos(azi - wazi) ** 2, vza)
-                SH = _where(vza != 0, 1 / (1 + Ls + Lr), 1.)
-            else:
-                SH = 1.
+            SH = self._shadowing(s_up2, s_cr2, wazi) if shadow else 1.
 
             # ---------------------------------------------------------------------*
             #        Sun glint Stokes component (in reflectance unit) at TOA
@@ -662,6 +581,162 @@ class sunglint:
             out, hidden = [z_up, z_cr, R11, Pdist_], np.nan
         else:
             out, hidden = [Iglint, Qglint, Uglint, Vglint], 0.
+        return self._mask(out, hidden, scalar)
+
+    def intensity(self, ws, wazi=0, stats='cm_dir', shadow=True, nu=7., f_tail=0.05, sigma2_tail=0.12,
+                  sigma2_coef=(3e-3, 512e-5), wind_ref='local', preset=None):
+        r'''
+        Intensity of the sunglint: the first Stokes component of :meth:`sunglint`, with the same arguments
+        (but ``slope``), faster.
+
+        The terms that depend only on the geometry and on the refractive index (Fresnel reflectance, facet
+        tilt and slopes) are computed at the first call and kept for the next ones, and the polarization
+        (rotation of Q and U) is skipped: for many winds or slope statistics over the same geometry
+        (e.g. :func:`coxmunk.uncertainty.glint_uncertainty`), each call costs about a quarter of
+        :meth:`sunglint`. The values equal ``sunglint(...)[0]`` to rounding (1e-15 relative). The kept
+        terms take 32 bytes per geometry; they are recomputed if ``m`` or the local angles are replaced.
+
+        Returns
+        -------
+        float or numpy.ndarray
+            :math:`I`, the glint reflectance, 0 where the Sun or the sensor is below the reference plane.
+        '''
+        stats, nu, f_tail, sigma2_tail, sigma2_coef = self._resolve_stats(
+            stats, nu, f_tail, sigma2_tail, sigma2_coef, preset, wind_ref)
+        ws = np.asarray(ws, dtype=float)
+        wazi = np.asarray(wazi, dtype=float) * np.pi / 180.
+        if wind_ref == 'global':
+            wazi = self._local_wind_azimuth(wazi)
+        scalar = np.ndim(self.sza) == 0 and ws.ndim == 0 and np.ndim(wazi) == 0
+
+        zx, zy, tan2, fresnel_geom = self._intensity_terms()
+        with np.errstate(all='ignore'):  # NaN/inf in the hidden geometries are masked below
+            Pdist_, s_up2, s_cr2, _, _ = self._slope_pdf(
+                ws, wazi, zx, zy, tan2, stats, nu, f_tail, sigma2_tail, sigma2_coef)
+            SH = self._shadowing(s_up2, s_cr2, wazi) if shadow else 1.
+            I = SH * Pdist_ * fresnel_geom
+        return self._mask([I], 0., scalar)[0]
+
+    def _intensity_terms(self):
+        '''Geometry terms of :meth:`intensity`: slopes z_x, z_y, tan^2(theta_n) and
+        R_11 pi / (4 mu_s mu_v cos^4 theta_n), kept with the objects they come from.'''
+        key = (self.m, self.sza, self.vza, self.azi)
+        cache = getattr(self, '_iterms', None)
+        if cache is not None and all(a is b for a, b in zip(cache[0], key)):
+            return cache[1]
+        with np.errstate(all='ignore'):
+            muv = np.cos(self.vza)
+            sinv = np.sin(self.vza)
+            mu0, sin0 = self.mu0, self.sin0
+            omega = (np.pi - self.scat_angle()) / 2
+            thetaN = np.arccos(np.clip((mu0 + muv) / (2. * np.cos(omega)), -1, 1))
+            rl, rr = self._fresnel_amplitudes(omega)
+            R11 = 0.5 * (rl ** 2 + rr ** 2)
+            zx = -1 * (sinv * np.cos(self.azi) + sin0) / (mu0 + muv)
+            zy = -1 * (sinv * np.sin(self.azi)) / (mu0 + muv)
+            terms = (zx, zy, np.tan(thetaN) ** 2, R11 * np.pi / (4. * mu0 * muv * np.cos(thetaN) ** 4))
+        self._iterms = (key, terms)
+        return terms
+
+    @staticmethod
+    def _resolve_stats(stats, nu, f_tail, sigma2_tail, sigma2_coef, preset, wind_ref):
+        '''Statistics and parameters of :meth:`sunglint` after the preset, checked.'''
+        if preset is not None:
+            from .slopes import PRESETS
+            if preset not in PRESETS:
+                raise ValueError(f'unknown preset {preset!r}, available: {sorted(PRESETS)}')
+            p = PRESETS[preset]
+            stats = p['stats']
+            nu, f_tail = p.get('nu', nu), p.get('f_tail', f_tail)
+            sigma2_tail, sigma2_coef = p.get('sigma2_tail', sigma2_tail), p.get('sigma2_coef', sigma2_coef)
+        custom = not isinstance(stats, str)
+        if custom and not (hasattr(stats, 'pdf') and hasattr(stats, 'variances')):
+            raise ValueError('stats must be a name or a slope statistics object with pdf() and variances() '
+                             '(see coxmunk.slopes)')
+        if not custom and stats not in ('cm_iso', 'cm_iso_t', 'cm_iso_mix', 'cm_dir', 'bh2006'):
+            raise ValueError(f'unknown slope statistics {stats!r}')
+        if wind_ref not in ('local', 'global'):
+            raise ValueError(f"wind_ref must be 'local' or 'global', not {wind_ref!r}")
+        return stats, nu, f_tail, sigma2_tail, sigma2_coef
+
+    @staticmethod
+    def _slope_pdf(ws, wazi, zx, zy, tan2, stats, nu, f_tail, sigma2_tail, sigma2_coef):
+        '''Slope probability density of :meth:`sunglint` at the slopes (zx, zy) of the Sun frame, with
+        tan2 = tan^2(theta_n): returns the density, the upwind and crosswind variances for the shadowing,
+        and the slopes in the wind frame.'''
+        custom = not isinstance(stats, str)
+        if custom:  # statistics object (coxmunk.slopes): variances for the shadowing
+            s_up2, s_cr2 = stats.variances(ws)
+        elif stats in ('cm_iso', 'cm_iso_t', 'cm_iso_mix'):  # isotropic statistics
+            sigma2 = sigma2_coef[0] + sigma2_coef[1] * ws
+            # mean square slope of the distribution, for the shadowing
+            sigma2_sh = (1 - f_tail) * sigma2 + f_tail * sigma2_tail if stats == 'cm_iso_mix' else sigma2
+            s_cr2 = sigma2_sh / 2
+            s_up2 = sigma2_sh / 2
+        elif stats == 'cm_dir':  # historical values from directional COX MUNK
+            s_cr2 = 0.003 + 1.92e-3 * ws
+            s_up2 = 3.16e-3 * ws
+            c21 = 0.01 - 8.6e-3 * ws
+            c03 = 0.04 - 33.e-3 * ws
+            c40, c22, c04 = 0.40, 0.12, 0.23
+        else:  # 'bh2006', from Breon Henriot 2006 JGR
+            s_cr2 = 3e-3 + 1.85e-3 * ws
+            s_up2 = 1e-3 + 3.16e-3 * ws
+            c21 = -9e-4 * ws ** 2
+            c03 = -0.45 / (1 + np.exp(7. - ws))
+            c40, c22, c04 = 0.30, 0.12, 0.4
+
+        if custom:
+            z_up = np.cos(wazi) * zx + np.sin(wazi) * zy
+            z_cr = -np.sin(wazi) * zx + np.cos(wazi) * zy
+            Pdist_ = stats.pdf(z_up, z_cr, ws)
+        elif stats == 'cm_iso':
+            Pdist_ = 1. / (np.pi * sigma2) * np.exp(- tan2 / sigma2)
+            z_up, z_cr = zx, zy
+        elif stats == 'cm_iso_t':
+            # 2-D Student t, scale s2 per axis, variance s2 nu / (nu - 2) = sigma2 / 2 per axis
+            s2 = sigma2 * (nu - 2) / (2 * nu)
+            Pdist_ = 1. / (2 * np.pi * s2) * (1 + tan2 / (nu * s2)) ** (-(nu + 2) / 2)
+            z_up, z_cr = zx, zy
+        elif stats == 'cm_iso_mix':
+            # Gaussian core plus a fraction f_tail of wide slopes (steep facets)
+            Pdist_ = ((1 - f_tail) / (np.pi * sigma2) * np.exp(-tan2 / sigma2) +
+                      f_tail / (np.pi * sigma2_tail) * np.exp(-tan2 / sigma2_tail))
+            z_up, z_cr = zx, zy
+        else:
+            # rotation of the slopes into the wind frame (upwind, crosswind)
+            z_up = np.cos(wazi) * zx + np.sin(wazi) * zy
+            z_cr = -np.sin(wazi) * zx + np.cos(wazi) * zy
+            # Gram-Charlier expansion, convention of Munk (2009), his Eq. 2: xi = z_up / s_up, slope along the
+            # downwind direction (Munk's x), eta crosswind; the coefficients
+            # are in the convention of Cox and Munk and Breon and Henriot (first index: crosswind), hence
+            # c12 = -c21, c30 = -c03 and the upwind peakedness c04 on xi, the crosswind c40 on eta (Munk 2009,
+            # Eq. 9: c40 = 0.4, c04 = 0.3 for BH)
+            s_cr, s_up = np.sqrt(s_cr2), np.sqrt(s_up2)
+            eta = z_cr / s_cr
+            xi = z_up / s_up
+            c12 = -c21
+            c30 = -c03
+            Pdist_ = np.exp(-(xi ** 2 + eta ** 2) / 2) / (2. * np.pi * s_cr * s_up) * \
+                     (1. +
+                      c12 * xi * (1 - eta ** 2) / 2 +
+                      c30 * xi * (3 - xi ** 2) / 6. +
+                      c04 * (3 - 6 * xi ** 2 + xi ** 4) / 24. +
+                      c22 * (1 - xi ** 2) * (1 - eta ** 2) / 4. +
+                      c40 * (3 - 6. * eta ** 2 + eta ** 4) / 24.)
+        return Pdist_, s_up2, s_cr2, z_up, z_cr
+
+    def _shadowing(self, s_up2, s_cr2, wazi):
+        '''Shadowing factor SH of :meth:`sunglint`.'''
+        # azimuths of the Sun (0) and viewing (azi) directions relative to the upwind axis,
+        # consistent with the rotation used for z_up and z_cr
+        Ls = self.Lambda(s_up2, s_cr2, np.cos(wazi) ** 2, self.sza)
+        Lr = self.Lambda(s_up2, s_cr2, np.cos(self.azi - wazi) ** 2, self.vza)
+        return _where(self.vza != 0, 1 / (1 + Ls + Lr), 1.)
+
+    def _mask(self, out, hidden, scalar):
+        '''Outputs set to ``hidden`` where the Sun or the sensor is below the reference plane.'''
+        visible = self.visible
         if scalar:
             return [np.float64(x) if visible else hidden for x in out]
         shape = np.broadcast_shapes(*(np.shape(x) for x in out + [visible]))

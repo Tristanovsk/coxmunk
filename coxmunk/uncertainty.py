@@ -90,7 +90,7 @@ def glint_uncertainty(sza, vza, azi, ws, ensemble=GLINT_ENSEMBLE, wind_unc=WIND_
         ``(stats, kwargs)`` pairs (default :data:`~coxmunk.uncertainty.GLINT_ENSEMBLE`)
     :param wind_unc: uncertainty of the wind speed (m s-1, default :data:`~coxmunk.uncertainty.WIND_UNC`)
     :param m: refractive index of the water (see :func:`coxmunk.water.refractive_index`)
-    :param kwargs: other arguments of :meth:`~coxmunk.coxmunk.sunglint.sunglint` common to all the members
+    :param kwargs: other arguments of :meth:`~coxmunk.coxmunk.sunglint.intensity` common to all the members
         (``wazi``, ``shadow``...); a member's own value wins
     :return: :class:`~coxmunk.uncertainty.GlintUncertainty` ``(unc, low, high)``: half range, minimum and
         maximum of the glint reflectance (first Stokes component, at the surface)
@@ -101,7 +101,7 @@ def glint_uncertainty(sza, vza, azi, ws, ensemble=GLINT_ENSEMBLE, wind_unc=WIND_
     for member in ensemble:
         kw = {**kwargs, **_member(member)}
         for w in (np.maximum(ws - wind_unc, 0.), ws, ws + wind_unc):
-            values.append(np.maximum(g.sunglint(w, **kw)[0], 0.))
+            values.append(np.maximum(g.intensity(w, **kw), 0.))
     values = np.stack(np.broadcast_arrays(*values))
     low, high = values.min(0), values.max(0)
     return GlintUncertainty(((high - low) / 2)[()], low[()], high[()])
