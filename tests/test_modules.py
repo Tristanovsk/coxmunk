@@ -93,6 +93,30 @@ def test_disk_samples_and_point_limit():
     np.testing.assert_allclose(S0, sunglint(60., 40., 170.).sunglint(5., stats='bh2006'), rtol=1e-12)
 
 
+def test_sun_angles_of_an_array_of_elevations():
+    off, _ = sun.disk_samples(2)
+    e = np.array([[0.5, 10.], [45., 89.9]])
+    za, az = sun.sun_angles(e, off)
+    assert za.shape == az.shape == (2, 2, 19)
+    for idx in np.ndindex(e.shape):
+        za1, az1 = sun.sun_angles(e[idx], off)
+        np.testing.assert_array_equal(za[idx], za1)
+        np.testing.assert_array_equal(az[idx], az1)
+
+
+def test_glint_disk_of_an_array_of_sun_zenith_angles():
+    # one call for a map of disk centers, the Sun near and below the horizon included, against one call each
+    rng = np.random.default_rng(6)
+    sza = np.concatenate([rng.uniform(0, 89, 20), [89.8, 90.1, 95.]])
+    vza, azi, ws = rng.uniform(0, 70, 23), rng.uniform(0, 360, 23), rng.uniform(1, 12, 23)
+    tilt = np.where(np.arange(23) % 2, 0., 6.)
+    S = sun.glint_disk(sza, vza, azi, ws, wazi=30., tilt=tilt, tilt_azi=40.)
+    one = [sun.glint_disk(*a, wazi=30., tilt=t, tilt_azi=40.) for *a, t in zip(sza, vza, azi, ws, tilt)]
+    np.testing.assert_array_equal(np.array(S), np.array(one).T)
+    assert np.all(np.array(S)[:, -1] == 0)   # Sun below the horizon
+    assert np.shape(sun.glint_disk(sza.reshape(1, -1) * np.ones((3, 1)), vza, azi, ws)[0]) == (3, 23)
+
+
 def test_disk_close_to_point_for_a_high_sun():
     vza = np.linspace(20, 50, 7)
     disk = sun.glint_disk(40., vza, 180., 5., stats='bh2006')[0]

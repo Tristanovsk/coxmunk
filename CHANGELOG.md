@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- `sun.glint_disk` with an array of solar zenith angles computes the directions of the disk points for all the
+  geometries at once (`sun.sun_angles` takes an array of elevations) instead of one geometry at a time: 2.5-3
+  times faster (35 instead of 90-100 us per geometry with `n_rings=2`), as fast as with one solar zenith angle.
+  Results bit-identical. The docstring gives the memory (6 kB per geometry with `n_rings=2`) and points to
+  `chunked` for large maps.
+- `transmission.underwater_glint_disk` takes an array of solar zenith angles (it had to be a number), as
+  `glint_disk`.
+
 ## 1.13.0
 
 ### Added

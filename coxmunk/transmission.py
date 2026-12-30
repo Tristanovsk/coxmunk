@@ -312,13 +312,13 @@ def underwater_glint_disk(sza, uza, azi, ws, wazi=0., n_rings=2, u=0.6, m=1.334,
     :func:`coxmunk.sun.glint_disk` for the reflection: each point :math:`j` of the disk at
     :math:`(\theta_{s,j}, \phi_j)` gives the transmitted glint at the relative azimuths ``azi - phi_j`` and
     ``wazi - phi_j``, normalized by the irradiance of the disk center and averaged with the limb-darkened
-    weights.'''
+    weights. All arguments broadcast, ``sza`` included; for large maps, see :func:`coxmunk.chunks.chunked`.'''
     from .sun import disk_samples, sun_angles
     off, w = disk_samples(n_rings, u=u)
-    sza_j, phi_j = sun_angles(90. - float(sza), off)
+    sza_j, phi_j = sun_angles(90. - np.asarray(sza, dtype=float), off)   # (..., n)
     ax = lambda a: np.asarray(a, dtype=float)[..., None]  # noqa: E731
     S = underwater_sunglint(sza_j, ax(uza), ax(azi) - phi_j, m=m).sunglint(ax(ws), ax(wazi) - phi_j, **kwargs)
-    fac = np.where(sza_j < 90., w * np.cos(np.radians(sza_j)) / np.cos(np.radians(float(sza))), 0.)
+    fac = np.where(sza_j < 90., w * np.cos(np.radians(sza_j)) / np.cos(np.radians(ax(sza))), 0.)
     return [np.sum(s_ * fac, axis=-1)[()] for s_ in S]
 
 

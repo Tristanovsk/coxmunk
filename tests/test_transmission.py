@@ -104,6 +104,16 @@ def test_disk_reduces_to_point_sun():
     assert a == pytest.approx(b, rel=1e-12)
 
 
+def test_disk_of_an_array_of_sun_zenith_angles():
+    # sza as an array (it had to be a number): one call against one call per geometry
+    rng = np.random.default_rng(7)
+    sza, uza, azi, ws = rng.uniform(5, 85, 30), rng.uniform(0, 45, 30), rng.uniform(0, 360, 30), rng.uniform(1, 12, 30)
+    S = underwater_glint_disk(sza, uza, azi, ws, wazi=20.)
+    one = [underwater_glint_disk(*a, wazi=20.) for a in zip(sza, uza, azi, ws)]
+    np.testing.assert_array_equal(np.array(S), np.array(one).T)
+    assert np.shape(underwater_glint_disk(sza.reshape(5, 6), 20., 0., 5.)[0]) == (5, 6)
+
+
 @pytest.mark.parametrize('vza', [0., 30., 60., 75.])
 def test_looking_down_reciprocity(vza):
     """isotropic upwelling radiance: L = T(vza) / m^2, T the air-to-water transmittance of a beam from vza"""
