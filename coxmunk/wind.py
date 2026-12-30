@@ -382,9 +382,15 @@ def equivalent_wind(glint, sza, vza, azi, stats='cm_iso', near=None, ws_grid=np.
 
     The glint of a fixed geometry is not monotonic in the wind (it decreases near the specular
     direction and increases far from it), so the equation can have several roots. They are bracketed
-    on ``ws_grid`` (one vectorized call of :meth:`~coxmunk.coxmunk.sunglint.sunglint` per geometry set)
-    and refined with Brent's method; the root closest to ``near`` (default: the smallest) is returned,
-    NaN when there is none.
+    on ``ws_grid`` (one vectorized call of :meth:`~coxmunk.coxmunk.sunglint.intensity` for all the
+    geometries) and refined together, all the brackets of all the geometries at once, with the Illinois
+    method (regula falsi with halving, which keeps the root bracketed) to the tolerance of
+    :func:`scipy.optimize.brentq`; the root closest to ``near`` (default: the smallest) is returned, NaN
+    when there is none (or when ``glint`` is NaN).
+
+    The bracketing takes most of the time and memory, in proportion to the length of ``ws_grid``: about
+    0.2-0.6 ms and 45 kB per geometry with the default grid of 800 winds (compute large maps in pieces with
+    :func:`coxmunk.chunks.chunked`). A coarser grid is faster but can miss two roots closer than its step.
 
     Applied to a glint computed with another statistics, it gives the wind that a retrieval with
     ``stats`` would find, e.g. a Gaussian retrieval over a sea with a heavy tail.
@@ -402,7 +408,8 @@ def equivalent_wind(glint, sza, vza, azi, stats='cm_iso', near=None, ws_grid=np.
     ws_grid : array_like, optional
         Wind speeds (m/s) used to bracket the roots.
     **kwargs
-        Other arguments of :meth:`~coxmunk.coxmunk.sunglint.sunglint` (``wazi``, ``shadow``...).
+        Other arguments of :meth:`~coxmunk.coxmunk.sunglint.intensity` (``wazi``, ``shadow``...), the same
+        for all the geometries.
 
     Returns
     -------
@@ -410,17 +417,45 @@ def equivalent_wind(glint, sza, vza, azi, stats='cm_iso', near=None, ws_grid=np.
         Equivalent wind speed (m/s).
     '''
     glint, sza, vza, azi = np.broadcast_arrays(*(np.asarray(a, dtype=float) for a in (glint, sza, vza, azi)))
-    near = np.broadcast_to(np.nan if near is None else np.asarray(near, dtype=float), glint.shape)
+    shape = glint.shape
+    near = np.broadcast_to(np.nan if near is None else np.asarray(near, dtype=float), shape).ravel()
     ws_grid = np.asarray(ws_grid, dtype=float)
-    I = sunglint(sza[..., None], vza[..., None], azi[..., None]).sunglint(ws_grid, stats=stats, **kwargs)[0]
-    d = I - glint[..., None]
+    glint, sza, vza, azi = (a.ravel() for a in (glint, sza, vza, azi))
+    d = sunglint(sza[:, None], vza[:, None], azi[:, None]).intensity(ws_grid, stats=stats, **kwargs) - glint[:, None]
+    # brackets: sign changes between two winds of the grid (a glint equal to the grid value counts on both sides)
+    sd = np.sign(d)
+    pix, k = np.nonzero((sd[:, :-1] != sd[:, 1:]) & ~np.isnan(d[:, :-1]) & ~np.isnan(d[:, 1:]))
     out = np.full(glint.shape, np.nan)
-    for idx in np.ndindex(glint.shape):
-        brackets = np.where(np.diff(np.sign(d[idx])) != 0)[0]
-        if len(brackets) == 0:
-            continue
-        g = sunglint(sza[idx], vza[idx], azi[idx])
-        f = lambda u: g.sunglint(u, stats=stats, **kwargs)[0] - glint[idx]  # noqa: E731
-        roots = [optimize.brentq(f, ws_grid[i], ws_grid[i + 1]) for i in brackets]
-        out[idx] = min(roots) if np.isnan(near[idx]) else min(roots, key=lambda r: abs(r - near[idx]))
-    return out[()]
+    if len(pix):
+        g = sunglint(sza[pix], vza[pix], azi[pix])   # one geometry per bracket, its terms kept between iterations
+        g0 = glint[pix]
+        roots = _illinois(lambda u: g.intensity(u, stats=stats, **kwargs) - g0,
+                          ws_grid[k], ws_grid[k + 1], d[pix, k], d[pix, k + 1])
+        # per geometry, the root closest to near (the smallest without near; ties: the smallest)
+        key = np.where(np.isnan(near[pix]), roots, np.abs(roots - near[pix]))
+        order = np.lexsort((roots, key, pix))
+        p = pix[order]
+        first = np.r_[True, p[1:] != p[:-1]]
+        out[p[first]] = roots[order][first]
+    return out.reshape(shape)[()]
+
+
+def _illinois(f, a, b, fa, fb, xtol=2e-12, rtol=4 * np.finfo(float).eps, maxiter=100):
+    '''Roots of the vectorized ``f`` in the brackets [a, b] (fa, fb of opposite signs or null), all together:
+    regula falsi with the Illinois modification (the value at the end point kept twice is halved). The
+    tolerance is that of :func:`scipy.optimize.brentq`: ``|b - a| <= xtol + rtol |b|``.'''
+    a, b, fa, fb = (np.array(x, dtype=float) for x in (a, b, fa, fb))
+    b = np.where(fa == 0, a, b)   # a root on the grid
+    done = (fa == 0) | (fb == 0)
+    with np.errstate(all='ignore'):   # brackets already done give 0/0 below, then are left unchanged
+        for _ in range(maxiter):
+            act = ~done
+            if not act.any():
+                break
+            c = b - fb * (b - a) / (fb - fa)
+            fc = f(c)
+            same = np.sign(fc) == np.sign(fb)
+            a, fa = np.where(act & ~same, b, a), np.where(act, np.where(same, fa / 2, fb), fa)
+            b, fb = np.where(act, c, b), np.where(act, fc, fb)
+            done |= act & ((fc == 0) | (np.abs(b - a) <= xtol + rtol * np.abs(b)))
+    return b
