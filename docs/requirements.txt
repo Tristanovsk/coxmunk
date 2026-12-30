@@ -10,4 +10,4 @@ sphinx-copybutton
 sphinxcontrib-mermaid
 myst-nb
 myst-parser
-linkify-it-py
+linkify-it-py<3  # 3.0 removed LinkifyIt.pretest, which markdown-it-py 4.4 calls

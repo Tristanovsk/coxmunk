@@ -16,6 +16,10 @@
   roots within 2e-12 m/s of the previous ones. A NaN glint gives NaN (an error before). The docstring gives the
   cost of the bracketing grid, which now takes 90 % of the time.
 
+### Fixed
+- Documentation build: `linkify-it-py` pinned below 3 in `docs/requirements.txt` (3.0 removed
+  `LinkifyIt.pretest`, which `markdown-it-py` 4.4 calls, and the notebooks failed to parse).
+
 ## 1.13.0
 
 ### Added
