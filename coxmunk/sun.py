@@ -36,14 +36,16 @@ def disk_samples(n_rings=2, radius=R_SUN, u=0.6):
 def sun_angles(sun_elevation, offsets):
     '''Zenith angles and azimuths (deg) of points of the disk at the ``offsets`` (deg, from
     :func:`disk_samples`) from the center, the center being at the elevation ``sun_elevation`` and at
-    azimuth 0.'''
-    e0 = np.radians(sun_elevation)
-    s0 = np.array([np.cos(e0), 0., np.sin(e0)])
-    e_up = np.array([-np.sin(e0), 0., np.cos(e0)])
+    azimuth 0. ``sun_elevation`` can be an array: the outputs are then of shape ``sun_elevation.shape + (n,)``,
+    ``(n,)`` for a number.'''
+    e0 = np.radians(np.asarray(sun_elevation, dtype=float))[..., None, None]   # (..., 1, 1)
+    zero = np.zeros_like(e0)
+    s0 = np.concatenate([np.cos(e0), zero, np.sin(e0)], axis=-1)              # (..., 1, 3)
+    e_up = np.concatenate([-np.sin(e0), zero, np.cos(e0)], axis=-1)
     e_h = np.array([0., 1., 0.])
-    s = s0 + np.tan(np.radians(offsets[:, :1])) * e_up + np.tan(np.radians(offsets[:, 1:])) * e_h
-    s /= np.linalg.norm(s, axis=1, keepdims=True)
-    return np.degrees(np.arccos(s[:, 2])), np.degrees(np.arctan2(s[:, 1], s[:, 0]))
+    s = s0 + np.tan(np.radians(offsets[:, :1])) * e_up + np.tan(np.radians(offsets[:, 1:])) * e_h  # (..., n, 3)
+    s /= np.linalg.norm(s, axis=-1, keepdims=True)
+    return np.degrees(np.arccos(s[..., 2])), np.degrees(np.arctan2(s[..., 1], s[..., 0]))
 
 
 def glint_disk(sza, vza, azi, ws, wazi=0., n_rings=2, u=0.6, tilt=0., tilt_azi=0., **kwargs):
@@ -55,20 +57,16 @@ def glint_disk(sza, vza, azi, ws, wazi=0., n_rings=2, u=0.6, tilt=0., tilt_azi=0
     relative azimuths become ``azi - phi_j``, ``wazi - phi_j`` and ``tilt_azi - phi_j``. The glints are
     normalized by the irradiance of the disk center (factor
     :math:`\cos\theta_{s,j}/\cos\theta_s`) and averaged with the limb-darkened weights; the points
-    below the horizon do not contribute. ``n_rings=0`` gives the point Sun.'''
+    below the horizon do not contribute. ``n_rings=0`` gives the point Sun.
+
+    The disk points are computed together: the intermediate arrays take about 2 kB per geometry with
+    ``n_rings=1`` (7 points) and 6 kB with ``n_rings=2`` (19 points); compute large maps in pieces with
+    :func:`coxmunk.chunks.chunked`.'''
     off, w = disk_samples(n_rings, u=u)
-    sza_j, phi_j = sun_angles(90. - float(sza), off) if np.ndim(sza) == 0 else _sun_angles_array(sza, off)
+    sza_j, phi_j = sun_angles(90. - np.asarray(sza, dtype=float), off)   # (..., n), all the disk centers at once
     up = sza_j < 90.
     ax = lambda a: np.asarray(a, dtype=float)[..., None]  # noqa: E731
     g = sunglint(sza_j, ax(vza), ax(azi) - phi_j, tilt=ax(tilt), tilt_azi=ax(tilt_azi) - phi_j)
     S = g.sunglint(ax(ws), ax(wazi) - phi_j, **kwargs)
     fac = np.where(up, w * np.cos(np.radians(sza_j)) / np.cos(np.radians(ax(sza))), 0.)
     return [np.sum(np.where(up, s_ * fac, 0.), axis=-1)[()] for s_ in S]
-
-
-def _sun_angles_array(sza, off):
-    '''sun_angles for an array of disk centers: arrays (..., n).'''
-    sza = np.asarray(sza, dtype=float)
-    out = [sun_angles(90. - s, off) for s in sza.ravel()]
-    return (np.array([o[0] for o in out]).reshape(sza.shape + (len(off),)),
-            np.array([o[1] for o in out]).reshape(sza.shape + (len(off),)))
