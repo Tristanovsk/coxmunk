@@ -125,6 +125,65 @@ def test_equivalent_wind():
     assert np.isnan(equivalent_wind(10., 40., 20., 180.))      # unreachable glint
 
 
+def _equivalent_wind_brentq(glint, sza, vza, azi, stats, near, ws_grid, **kwargs):
+    """Reference: one geometry at a time, brentq on each bracket (the method before the vectorization)."""
+    from scipy import optimize
+    out = np.full(len(glint), np.nan)
+    for i in range(len(glint)):
+        g = sunglint(sza[i], vza[i], azi[i])
+        d = g.sunglint(ws_grid, stats=stats, **kwargs)[0] - glint[i]
+        brackets = np.where(np.diff(np.sign(d)) != 0)[0]
+        if len(brackets):
+            roots = [optimize.brentq(lambda u: g.sunglint(u, stats=stats, **kwargs)[0] - glint[i], ws_grid[k],
+                                     ws_grid[k + 1]) for k in brackets]
+            out[i] = min(roots) if np.isnan(near[i]) else min(roots, key=lambda r: abs(r - near[i]))
+    return out
+
+
+@pytest.mark.parametrize('stats, retrieval, kw', [('cm_iso_mix', 'cm_iso', {}), ('cm_iso_t', 'cm_dir', {'wazi': 30.}),
+                                                  ('bh2006', 'bh2006', {'shadow': False})])
+def test_equivalent_wind_equals_brentq(stats, retrieval, kw):
+    rng = np.random.default_rng(9)
+    n = 120
+    sza, vza, azi, U = rng.uniform(10, 70, n), rng.uniform(0, 60, n), rng.uniform(0, 360, n), rng.uniform(1, 14, n)
+    I = sunglint(sza, vza, azi).sunglint(U, stats=stats)[0]
+    grid = np.linspace(0.05, 40, 800)
+    near = np.where(np.arange(n) % 3 == 0, np.nan, U)    # the smallest root where near is NaN
+    for nr in (np.full(n, np.nan), near):
+        new = equivalent_wind(I, sza, vza, azi, stats=retrieval, near=None if np.isnan(nr).all() else nr, **kw)
+        ref = _equivalent_wind_brentq(I, sza, vza, azi, retrieval, nr, grid, **kw)
+        np.testing.assert_array_equal(np.isnan(new), np.isnan(ref))
+        np.testing.assert_allclose(new, ref, rtol=0, atol=1e-10)
+    assert np.isnan(new).sum() < n
+
+
+def test_equivalent_wind_shapes_nan_and_grid_roots():
+    sza, vza, azi = 40., np.array([[5., 20.], [35., 50.]]), 180.
+    I = sunglint(sza, vza, azi).intensity(6., stats='cm_iso')
+    U = equivalent_wind(I, sza, vza, azi, near=6.)
+    assert U.shape == (2, 2)
+    np.testing.assert_allclose(U, 6., rtol=1e-10)
+    assert isinstance(equivalent_wind(I[0, 0], sza, 5., azi, near=6.), float)
+    # NaN glint: NaN (brentq raised an error before)
+    U = equivalent_wind(np.array([np.nan, I[0, 1]]), sza, vza[0], azi, near=6.)
+    assert np.isnan(U[0]) and U[1] == pytest.approx(6., rel=1e-10)
+    # glint equal to the value on a grid wind: that wind
+    grid = np.linspace(1., 20., 39)                       # 6.0 is on the grid
+    I6 = sunglint(sza, 20., azi).intensity(grid, stats='cm_iso')[10]
+    assert equivalent_wind(I6, sza, 20., azi, near=6., ws_grid=grid) == pytest.approx(grid[10], abs=1e-12)
+
+
+def test_illinois():
+    from coxmunk.wind import _illinois
+    a, b = np.array([2., 1.]), np.array([2.5, 3.])      # two brackets of the same root
+    f = lambda x: x ** 3 - 2 * x - 5                   # noqa: E731, root 2.0945514815423265
+    assert np.all(f(a) * f(b) < 0)
+    np.testing.assert_allclose(_illinois(f, a, b, f(a), f(b)), 2.0945514815423265, rtol=0, atol=4e-12)
+    g = lambda x: np.sin(x)                            # noqa: E731
+    np.testing.assert_allclose(_illinois(g, np.array([3., -1.]), np.array([3.5, 0.]), g(np.array([3., -1.])),
+                                         g(np.array([3.5, 0.]))), [np.pi, 0.], atol=4e-12)
+
+
 # --------------------------------------------------------------------------------------------
 # Gram-Charlier convention against the papers (coxmunk 1.10.0: kurtosis and skewness fixed)
 # --------------------------------------------------------------------------------------------

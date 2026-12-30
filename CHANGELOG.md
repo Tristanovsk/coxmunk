@@ -10,6 +10,11 @@
   `chunked` for large maps.
 - `transmission.underwater_glint_disk` takes an array of solar zenith angles (it had to be a number), as
   `glint_disk`.
+- `wind.equivalent_wind` refines the roots of all the geometries together (Illinois method, the tolerance of
+  `brentq`) instead of one geometry at a time with `brentq`, and brackets them with `sunglint.intensity`:
+  4-8 times faster (0.2-0.6 instead of 2.3-4.6 ms per geometry), 45 instead of 71 kB per geometry at peak;
+  roots within 2e-12 m/s of the previous ones. A NaN glint gives NaN (an error before). The docstring gives the
+  cost of the bracketing grid, which now takes 90 % of the time.
 
 ### Fixed
 - Documentation build: `linkify-it-py` pinned below 3 in `docs/requirements.txt` (3.0 removed
