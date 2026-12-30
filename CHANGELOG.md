@@ -11,6 +11,10 @@
 - `transmission.underwater_glint_disk` takes an array of solar zenith angles (it had to be a number), as
   `glint_disk`.
 
+### Fixed
+- Documentation build: `linkify-it-py` pinned below 3 in `docs/requirements.txt` (3.0 removed
+  `LinkifyIt.pretest`, which `markdown-it-py` 4.4 calls, and the notebooks failed to parse).
+
 ## 1.13.0
 
 ### Added
