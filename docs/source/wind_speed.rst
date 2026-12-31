@@ -113,6 +113,18 @@ In ``coxmunk``:
 Pass ``components=('I',)`` to restrict the retrieval to the radiance, as in
 [BreonHenriot2006]_.
 
+For an image, :func:`~coxmunk.wind.retrieve_wind_speed_map` retrieves all the
+pixels together, 30 to 40 times faster than a loop:
+
+.. code-block:: python
+
+   from coxmunk.wind import retrieve_wind_speed_map
+
+   # observed: (ny, nx, N, 3); geometries: (ny, nx, N, 3), or (N, 3) for the same directions everywhere
+   # wazi: (ny, nx) map of wind directions, given per pixel with a last axis of length 1
+   res = retrieve_wind_speed_map(observed, geometries, wazi=wazi[..., None])
+   res.ws.shape   # (ny, nx)
+
 Results
 -------
 

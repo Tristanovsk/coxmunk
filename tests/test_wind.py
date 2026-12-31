@@ -125,3 +125,96 @@ def test_glint_whitecap_coverage_model():
     base = glint_whitecap(geom, 12., stats='cm_iso', T=0., foam_reflectance=0.2)
     cal = glint_whitecap(geom, 12., stats='cm_iso', T=0., foam_reflectance=0.2, coverage='callaghan2008')
     assert cal[0, 0] / base[0, 0] == pytest.approx(whitecap_coverage(12., 'callaghan2008') / whitecap_coverage(12.))
+
+
+def _map_scene(n_pix, seed=3):
+    # pixels with different Sun, track azimuth and wind, the 14 directions of VZA
+    rng = np.random.default_rng(seed)
+    geo = np.stack([np.column_stack([np.full(14, rng.uniform(20, 50)), np.abs(VZA),
+                                     (np.where(VZA >= 0, 1, -1) * rng.uniform(0, 40) + np.where(VZA >= 0, 150, 330))
+                                     % 360]) for _ in range(n_pix)])
+    ws = rng.uniform(3, 14, n_pix)
+    return geo, ws, rng
+
+
+@pytest.mark.parametrize('components, kw', [(('I', 'Q', 'U'), {}), (('I',), dict(stats='cm_iso_mix')),
+                                            (('I', 'Q', 'U'), dict(T=0.8, td=0.9, wl=865., wazi=30.))])
+def test_retrieval_map_equals_loop(components, kw):
+    from coxmunk.wind import retrieve_wind_speed_map
+    geo, ws, rng = _map_scene(12)
+    obs = np.stack([glint_whitecap(g, w, **kw) for g, w in zip(geo, ws)])
+    obs = obs + rng.normal(0, 4e-4, obs.shape)
+    obs[3] = 0.     # a pixel without signal: flat cost, flagged by neither
+    ref = [retrieve_wind_speed(o, g, components=components, **kw) for o, g in zip(obs, geo)]
+    res = retrieve_wind_speed_map(obs, geo, components=components, **kw)
+    assert res.ws.shape == (12,)
+    ok = np.arange(12) != 3
+    np.testing.assert_array_equal(res.flag, [r.flag for r in ref])
+    ref_ws, ref_sigma, _, ref_cost = (np.array(a) for a in zip(*ref))
+    np.testing.assert_allclose(res.ws[ok], ref_ws[ok], atol=1e-5)
+    np.testing.assert_allclose(res.cost[ok], ref_cost[ok], rtol=1e-6)
+    # bounds refined to 2e-12 m/s here, 1e-4 by brentq
+    np.testing.assert_allclose(res.sigma[ok], ref_sigma[ok], atol=2e-4)
+
+
+def test_retrieval_map_shapes_broadcast_and_blocks():
+    from coxmunk.wind import retrieve_wind_speed_map
+    geo, ws, rng = _map_scene(6)
+    obs = np.stack([glint_whitecap(GEOM, w) for w in ws]).reshape(2, 3, 14, 3)
+    # same directions everywhere: geometries (N, 3) broadcast against observed (2, 3, N, 3)
+    res = retrieve_wind_speed_map(obs, GEOM)
+    assert res.ws.shape == res.sigma.shape == res.flag.shape == res.cost.shape == (2, 3)
+    np.testing.assert_allclose(res.ws, ws.reshape(2, 3), atol=1e-6)
+    # results independent of the cut into blocks
+    small = retrieve_wind_speed_map(obs, GEOM, size=50)
+    for a, b in zip(res, small):
+        np.testing.assert_array_equal(a, b)
+    # a single pixel gives numbers
+    one = retrieve_wind_speed_map(obs[0, 0], GEOM)
+    assert np.ndim(one.ws) == 0 and one.ws == pytest.approx(ws[0], abs=1e-6)
+    with pytest.raises(ValueError):
+        retrieve_wind_speed_map(obs[..., :2], GEOM[:, :2])
+    with pytest.raises(ValueError):
+        retrieve_wind_speed_map(obs, GEOM, T=np.ones(5))
+
+
+def test_retrieval_map_per_pixel_wind_direction_and_flag():
+    from coxmunk.wind import retrieve_wind_speed_map
+    geo, ws, rng = _map_scene(4)
+    wazi = np.array([0., 45., 90., 135.])
+    obs = np.stack([glint_whitecap(g, w, wazi=a, stats='cm_dir') for g, w, a in zip(geo, ws, wazi)])
+    res = retrieve_wind_speed_map(obs, geo, wazi=wazi[:, None], stats='cm_dir')
+    np.testing.assert_allclose(res.ws, ws, atol=1e-6)
+    # directions hidden below the horizon: no information on the wind, flagged as by retrieve_wind_speed
+    hidden = np.column_stack([np.full(14, 30.), np.full(14, 95.), np.full(14, 180.)])
+    both = retrieve_wind_speed_map(np.stack([obs[0], np.zeros((14, 3))]), np.stack([geo[0], hidden]),
+                                   foam_reflectance=0.)
+    assert retrieve_wind_speed(np.zeros((14, 3)), hidden, foam_reflectance=0.).flag
+    np.testing.assert_array_equal(both.flag, [False, True])
+    assert np.isnan(both.ws[1]) and np.isnan(both.sigma[1]) and np.isnan(both.cost[1])
+    # a NaN measurement (cloud, mask) flags its pixel only
+    masked = obs.copy()
+    masked[2, 5, 0] = np.nan
+    res2 = retrieve_wind_speed_map(masked, geo, wazi=wazi[:, None], stats='cm_dir')
+    np.testing.assert_array_equal(res2.flag, [False, False, True, False])
+    np.testing.assert_array_equal(res2.ws[[0, 1, 3]], res.ws[[0, 1, 3]])
+
+
+def test_gauss_newton_steps_bounded():
+    # a step halves or doubles the wind at most (+1 m/s below 1 m/s): no jump through zero, where the cost is
+    # flat below the floor, or far away, where it is flat above the saturation of the whitecaps
+    from coxmunk.wind import _gauss_newton
+    for target, x0, first in ((50., 1., [1, 2, 4, 8, 16, 32]), (0.5, 8., [8, 4, 2, 1, 0.5])):
+        seen = []
+
+        def make(rows):
+            def residuals(x):
+                seen.append(x[0, 0])
+                return (np.maximum(np.abs(x), 1e-2) - target)[..., None]
+            return residuals
+        np.testing.assert_allclose(_gauss_newton(make, np.arange(1), [x0]), [target], rtol=1e-8)
+        seen = np.array(seen)
+        assert np.all(seen > 0)
+        assert np.all((seen[1:] <= 2 * np.maximum(seen[:-1], 1.)) & (seen[1:] >= seen[:-1] / 2))
+        # Gauss-Newton alone would reach the target at the first step
+        np.testing.assert_allclose(seen[:len(first)], first)
