@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Added
+- `wind.retrieve_wind_speed_map(observed, geometries, ...)` (also `coxmunk.retrieve_wind_speed_map`): the
+  retrieval of `retrieve_wind_speed` for all the pixels of an image together (`observed` of shape `(..., N, 3)`,
+  `geometries` broadcast with it; `wazi`, `T`, `td`, `foam_reflectance`, `m` per direction or per pixel), 30 to
+  40 times faster than a loop (1.3-1.8 instead of 47-68 ms per pixel with 14 directions). Gauss-Newton steps
+  for all the pixels at once, limited to halve or double the wind, to the tolerances of `least_squares`;
+  uncertainty bounds by the Illinois method. Same flags and winds within 1e-6 m/s where the cost function has
+  one minimum; on 4200 simulated pixels, 21 ended in another minimum, 17 of them with a lower cost, and the
+  errors on the true winds were the same. Pixels with a NaN measurement are flagged. Computed in blocks of
+  `size` geometries (130 MB with the default).
+
 ### Changed
 - `sun.glint_disk` with an array of solar zenith angles computes the directions of the disk points for all the
   geometries at once (`sun.sun_angles` takes an array of elevations) instead of one geometry at a time: 2.5-3

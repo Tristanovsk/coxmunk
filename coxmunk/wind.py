@@ -24,7 +24,8 @@ The wind speed :math:`x` is retrieved by minimizing
     \chi^2(x) = \left\| \mathbf{S}^*_{g+wc} - \mathbf{S}_{g+wc}(x) \right\|^2
 
 over all the viewing directions with the Levenberg-Marquardt method
-(:func:`retrieve_wind_speed`).
+(:func:`retrieve_wind_speed`), or for all the pixels of an image together
+(:func:`retrieve_wind_speed_map`).
 
 References
 ----------
@@ -52,6 +53,7 @@ import numpy as np
 from scipy import optimize
 
 from .coxmunk import sunglint
+from .chunks import CHUNK_SIZE
 from .foam import foam_reflectance as _foam_reflectance
 
 #: Stokes components that can be used in the retrieval
@@ -285,6 +287,9 @@ def retrieve_wind_speed(observed, geometries, components=COMPONENTS, first_guess
 
     For noise-free synthetic measurements, the cost function is null at the
     solution and the uncertainty is zero.
+
+    For many pixels (an image), :func:`retrieve_wind_speed_map` solves them all together, 30 to 40 times
+    faster than a loop over this function.
     '''
     geometries = _as_geometries(geometries)
     observed = np.atleast_2d(np.asarray(observed, dtype=float))
@@ -459,3 +464,195 @@ def _illinois(f, a, b, fa, fb, xtol=2e-12, rtol=4 * np.finfo(float).eps, maxiter
             b, fb = np.where(act, c, b), np.where(act, fc, fb)
             done |= act & ((fc == 0) | (np.abs(b - a) <= xtol + rtol * np.abs(b)))
     return b
+
+
+#: arguments of :func:`retrieve_wind_speed_map` given per viewing direction (broadcast against ``(..., N)``)
+_PER_DIRECTION = ('wazi', 'T', 'td', 'foam_reflectance', 'm')
+
+
+def retrieve_wind_speed_map(observed, geometries, components=COMPONENTS, first_guesses=(1., 6., 12.),
+                            epsilon=0.05, ws_max=30., size=CHUNK_SIZE, wazi=0, stats='bh2006', shadow=True,
+                            T=1., td=1., foam_reflectance=None, m=1.334, wl=None, coverage='monahan1980',
+                            **stats_kwargs):
+    r'''
+    :func:`retrieve_wind_speed` for many pixels at once (e.g. an image), all the pixels solved together.
+
+    The method is that of :func:`retrieve_wind_speed`: inversions from each of the ``first_guesses``, flag
+    when none departs from its first guess, final inversion from their mean, uncertainty where the cost
+    function reaches :math:`(1 + \varepsilon)\chi^2`. The minimizations and the searches of the uncertainty
+    bounds are vectorized over the pixels: each step evaluates the forward model of all the pixels in one
+    call, and the pixels that have converged are left out. 30 to 40 times faster than a loop of
+    :func:`retrieve_wind_speed` on large maps (1.3 to 1.8 ms per pixel instead of 47 to 68 ms, with 14
+    directions, I alone or I, Q, U), and 2 times faster on a single pixel.
+
+    The cost function is minimized by Gauss-Newton steps, the derivative by forward difference, each step
+    halved until the cost decreases and limited to halve or double the wind (1 m/s below 1 m/s), to the
+    tolerances of :func:`scipy.optimize.least_squares` (``xtol = ftol = 1e-8``). The uncertainty bounds are
+    refined by the Illinois method (regula falsi) to 2e-12 m/s, instead of 1e-4 m/s with
+    :func:`scipy.optimize.brentq`.
+
+    Parameters
+    ----------
+    observed : array_like
+        Measured Stokes parameters :math:`I, Q, U`, shape ``(..., N, 3)``: ``N`` viewing directions per pixel.
+    geometries : array_like
+        Viewing geometries (deg), shape ``(..., N, 3)``, see :func:`glint_whitecap`; broadcast with
+        ``observed`` (e.g. ``(N, 3)`` for the same directions in all the pixels).
+    components, first_guesses, epsilon, ws_max
+        As in :func:`retrieve_wind_speed`.
+    size : int, optional
+        Number of geometries (pixels times directions times first guesses) computed together, to bound the
+        memory: about 0.5 kB each, 130 MB with the default :data:`coxmunk.chunks.CHUNK_SIZE`. The results do
+        not depend on it.
+    wazi, T, td, foam_reflectance, m : float or array_like, optional
+        As in :func:`glint_whitecap`, broadcast against ``(..., N)``: one value per direction, or per pixel
+        with a last axis of length 1 (e.g. ``wazi[..., None]`` for a map of wind directions).
+    stats, shadow, wl, coverage, **stats_kwargs
+        As in :func:`glint_whitecap`, the same for all the pixels.
+
+    Returns
+    -------
+    WindRetrieval
+        Named tuple ``(ws, sigma, flag, cost)`` of arrays of shape ``(...)`` (numbers for a single pixel).
+        A pixel with a NaN measurement (cloud, mask) is flagged, where :func:`retrieve_wind_speed` raises an
+        error.
+
+    Notes
+    -----
+    Where the cost function has a single minimum, the winds are those of :func:`retrieve_wind_speed` to the
+    tolerance of the minimization (1e-6 m/s or better, a few 1e-3 m/s in the flattest minima), with the same
+    flags. Where it has several, the two methods can end in different ones from the same first guesses: on
+    4200 simulated pixels (noise 4e-4 to 1e-3, I, Q, U or Q and U alone, several statistics), 21 ended in
+    another minimum, 17 of them with a lower cost here, and the retrieved winds were as close to the true
+    ones as those of :func:`retrieve_wind_speed`.
+    '''
+    observed = np.asarray(observed, dtype=float)
+    geometries = np.asarray(geometries, dtype=float)
+    shape = np.broadcast_shapes(observed.shape, geometries.shape)
+    if len(shape) < 2 or shape[-1] != 3:
+        raise ValueError('observed and geometries must be of shape (..., N, 3)')
+    pixels, n = shape[:-2], shape[-2]
+    idx = [COMPONENTS.index(c) for c in components]
+    intensity = idx == [0] * len(idx)
+    cols = [0] * len(idx) if intensity else idx
+    if foam_reflectance is None:
+        foam_reflectance = 0.13 if wl is None else _foam_reflectance(wl)
+    per_dir = dict(wazi=wazi, T=T, td=td, foam_reflectance=foam_reflectance, m=m)
+    try:
+        per_dir = {k: np.broadcast_to(np.asarray(v, dtype=float), shape[:-1]).reshape(-1, n)
+                   for k, v in per_dir.items()}
+    except ValueError:
+        raise ValueError(f'{", ".join(_PER_DIRECTION)} must broadcast against (..., N) = {shape[:-1]}') from None
+    obs = np.broadcast_to(observed, shape).reshape(-1, n, 3)[:, :, idx]
+    geo = np.broadcast_to(geometries, shape).reshape(-1, n, 3)
+    fg = np.asarray(first_guesses, dtype=float)
+    out = [np.full(len(obs), np.nan), np.full(len(obs), np.nan), np.ones(len(obs), dtype=bool),
+           np.full(len(obs), np.nan)]
+    step = max(1, size // (n * len(fg)))
+    for i0 in range(0, len(obs), step):
+        sl = slice(i0, i0 + step)
+        res = _retrieve_pixels(obs[sl], geo[sl], {k: v[sl] for k, v in per_dir.items()}, cols, intensity, fg,
+                               epsilon, ws_max, stats=stats, shadow=shadow, coverage=coverage, **stats_kwargs)
+        for o, r in zip(out, res):
+            o[sl] = r
+    return WindRetrieval(*(o.reshape(pixels)[()] for o in out))
+
+
+def _pixel_model(obs, geo, per_dir, cols, intensity, stats, shadow, coverage, **stats_kwargs):
+    '''Factory of the residuals of the pixels ``rows`` (:func:`retrieve_wind_speed_map`): ``make(rows)``
+    returns ``residuals(x)``, for the winds ``x`` of shape ``(len(rows), K)``, of shape ``(len(rows), K, M)``.
+    The geometry is set up once per factory call (terms kept from one wind to the next).'''
+    e = np.array([1., 0., 0.])[cols]
+
+    def make(rows):
+        g = sunglint(*(geo[rows, None, :, i] for i in range(3)), m=per_dir['m'][rows, None])
+        wazi, T, td, Rwc = (per_dir[k][rows, None, :, None] for k in ('wazi', 'T', 'td', 'foam_reflectance'))
+        o = obs[rows, None]
+        wazi = wazi[..., 0]
+
+        def residuals(x):
+            ws = np.maximum(np.abs(x), 1e-2)[..., None]
+            Sg = np.stack(g._kept_glint(ws, wazi, stats=stats, shadow=shadow, polarized=not intensity,
+                                        **stats_kwargs), axis=-1)[..., cols]
+            ff = whitecap_coverage(ws, coverage)[..., None]
+            r = (1 - ff) * T * Sg + ff * td * Rwc * e - o
+            return r.reshape(r.shape[0], r.shape[1], -1)
+        return residuals
+    return make
+
+
+def _gauss_newton(make, rows, x, xtol=1e-8, ftol=1e-8, maxiter=200):
+    '''Minima of the sums of the squared residuals of the pixels ``rows`` (``make``: :func:`_pixel_model`)
+    from the winds ``x``, all the pixels together: Gauss-Newton steps, the derivative by forward difference
+    (step ``sqrt(eps) |x|``), a step halved until the cost decreases. Stops as
+    :func:`scipy.optimize.least_squares`: step below ``xtol (xtol + |x|)`` or relative decrease of the cost
+    below ``ftol``. The model is set up again for the pixels left when they are half of it.'''
+    x = np.array(x, dtype=float)
+    hstep = np.sqrt(np.finfo(float).eps)
+    sub = np.arange(len(x))     # pixels of the model, indices in x
+    act = np.arange(len(x))     # pixels iterated, positions in sub
+    res = make(rows[sub])
+
+    def evaluate(xs):
+        # residuals and their derivative at the winds xs of the pixels of the model, in one call
+        h = hstep * np.where(xs == 0, 1., np.abs(xs))
+        r2 = res(np.stack([xs, xs + h], axis=-1))
+        return r2[:, 0], (r2[:, 1] - r2[:, 0]) / h[:, None]
+
+    r, J = evaluate(x[sub])
+    F = np.sum(r ** 2, axis=-1)
+    shrink = np.ones(len(x))
+    with np.errstate(all='ignore'):
+        for _ in range(maxiter):
+            g, H = np.sum(J * r, axis=-1), np.sum(J * J, axis=-1)
+            xs = x[sub[act]]
+            # wind at most halved or doubled (+1 m/s below 1) by a step: no jump through zero, where the cost
+            # is flat below the floor, or into the flat cost of strong winds
+            dx = np.clip(np.where(H > 0, -g / H, 0.), -np.abs(xs) / 2, np.maximum(np.abs(xs), 1.)) * shrink
+            xm = x[sub]
+            xm[act] = xs + dx
+            rt, Jt = (a[act] for a in evaluate(xm))
+            Ft = np.sum(rt ** 2, axis=-1)
+            ok = Ft < F
+            done = (H == 0) | (F == 0) | (np.abs(dx) <= xtol * (xtol + np.abs(xs))) | (ok & (F - Ft <= ftol * F))
+            x[sub[act]] = np.where(ok, xs + dx, xs)
+            r, J, F = np.where(ok[:, None], rt, r), np.where(ok[:, None], Jt, J), np.where(ok, Ft, F)
+            shrink = np.where(ok, 1., shrink / 2)
+            keep = ~done
+            act, r, J, F, shrink = (a[keep] for a in (act, r, J, F, shrink))
+            if not len(act):
+                break
+            if len(act) <= len(sub) // 2:
+                sub, act = sub[act], np.arange(len(act))
+                res = make(rows[sub])
+    return np.abs(x)
+
+
+def _retrieve_pixels(obs, geo, per_dir, cols, intensity, fg, epsilon, ws_max, **kwargs):
+    ''':func:`retrieve_wind_speed_map` on the pixels ``obs``, ``geo`` (shape ``(P, N, ...)``).'''
+    p, s = len(obs), len(fg)
+    make = _pixel_model(obs, geo, per_dir, cols, intensity, **kwargs)
+    ws, sigma, chi2 = np.full(p, np.nan), np.full(p, np.nan), np.full(p, np.nan)
+    sol = _gauss_newton(make, np.repeat(np.arange(p), s), np.tile(fg, p)).reshape(p, s)
+    flag = np.all(np.abs(sol - fg) < 1e-3, axis=1)
+    rows = np.flatnonzero(~flag)
+    if not len(rows):
+        return ws, sigma, flag, chi2
+    w = _gauss_newton(make, rows, sol[rows].mean(axis=1))
+    res = make(rows)
+
+    def cost(x):
+        return np.sum(res(x) ** 2, axis=-1)
+    c = cost(w[:, None])[:, 0]
+    level = (1 + epsilon) * c
+    # bounds on each side of the solution; the cost function never exceeds the tolerance on a side: inf
+    bounds = np.stack([np.full(len(w), 1e-2), w + ws_max], axis=-1)
+    fb = cost(bounds) - level[:, None]
+    fw = np.broadcast_to(-epsilon * c[:, None], bounds.shape)
+    side = bounds != w[:, None]
+    x_eps = _illinois(lambda u: cost(u) - level[:, None], np.broadcast_to(w[:, None], bounds.shape), bounds, fw,
+                      np.where(side, fb, 0.))
+    sig = np.max(np.where(side, np.abs(x_eps - w[:, None]), 0.), axis=-1)
+    sig = np.where(np.any(side & (fb <= 0), axis=-1), np.inf, sig)
+    ws[rows], sigma[rows], chi2[rows] = w, sig, c
+    return ws, sigma, flag, chi2

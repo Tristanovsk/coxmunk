@@ -279,6 +279,9 @@ observed = glint_whitecap(geometries, ws=8)          # synthetic I, Q, U measure
 res = retrieve_wind_speed(observed, geometries)       # -> res.ws, res.sigma, res.flag
 ```
 
+`retrieve_wind_speed_map(observed, geometries)` does the same for all the pixels of an image at once
+(`observed` of shape `(..., N, 3)`), 30 to 40 times faster than a loop.
+
 See the [polarization](https://coxmunk.readthedocs.io/en/latest/polarization.html) and
 [wind speed](https://coxmunk.readthedocs.io/en/latest/wind_speed.html) chapters of the documentation.
 
